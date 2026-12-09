@@ -1,0 +1,11 @@
+# Supervised paper review. Both runtime credentials start locked.
+services:
+  marketbrain-service:
+    environment:
+      MARKETBRAIN_PAPER_REVIEW_QUOTE_PROVIDER: PAYTM
+      MARKETBRAIN_PAPER_REVIEW_POLICY_ID: PAPER_PAYTM_TEST_100S_V1
+      MARKETBRAIN_PAPER_PUBLISHER_ENABLED: "true"
+      MARKETBRAIN_PAPER_PUBLISHER_ACTIVATION: REVIEW_ONLY
+      MARKETBRAIN_PAPER_PUBLISHER_CREDENTIAL_MODE: PROCESS_MEMORY
+    tmpfs:
+      - /run/marketbrain-publisher:rw,noexec,nosuid,nodev,size=65536,mode=0700,uid=0,gid=0

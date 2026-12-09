@@ -260,3 +260,7 @@ The spare report `paper-publisher-credential-20261209-122050-2b1c76f7ab3b.json` 
 ### Future Paytm live connectivity pilot
 
 After paper validation and explicit live authorization, use Telegram to approve a BUY for exactly one eligible, low-priced share within an owner-confirmed rupee cap. Confirm the broker fill, executable holding and any required sell authorization before offering a separate SELL approval for that same share. Post order identifiers, actual execution prices, charges and final reconciliation to the private chat. An ambiguous broker acknowledgement requires an order-status lookup before any retry. Open broker or depository authentication from a Telegram button and enter any OTP on the official page. The owner will choose the instrument and cap at the time of the pilot.
+
+The unattended inspection job 6fb72826-4bcf-4ed4-bef2-cf9ebd5e8067 confirmed PAPER mode and enabled paper review. The deployed settings did not select Paytm for review or enable the publisher, and the publisher socket was absent.
+
+Run `DeployPaytmSupervised.ps1 -StageLockedPublisher` on the spare laptop during an idle period. The launcher uses the accepted login report, switches the quote provider and review policy, checks that the existing writer is locked, recreates the application, waits for health, and checks both private sockets independently. Success prints `PUBLISHER_DEPLOYED_BOTH_CONTROLS_LOCKED`. This deployment can run outside market hours. The combined Telegram ACCEPT, REJECT and expiry test still requires a fresh Paytm session and the operator launcher.

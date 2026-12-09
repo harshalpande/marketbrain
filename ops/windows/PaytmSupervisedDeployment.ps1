@@ -1,5 +1,22 @@
 # Definitions only. Reuse guarded environment and Docker Desktop mount conversion.
 . (Join-Path $PSScriptRoot 'PaperRuntimeDeployment.ps1')
+function Get-LockedPublisherBaseline($Before) {
+ $baseline=$Before|ConvertTo-Json -Depth 50|ConvertFrom-Json
+ $old=ConvertTo-PaperRuntimeEnvironment $baseline.Config.Env
+ if($old.MARKETBRAIN_EXECUTION_MODE -cne 'PAPER' -or $old.MARKETBRAIN_PAPER_REVIEW_ENABLED -cne 'true' -or
+    $old.MARKETBRAIN_PAPER_REVIEW_CREDENTIAL_MODE -cne 'PROCESS_MEMORY' -or $old.MARKETBRAIN_PAYTM_SUPERVISED_ENABLED -cne 'true'){
+    throw 'PUBLISHER_EXISTING_PAPER_REVIEW_REQUIRED'
+ }
+ $settings=@{MARKETBRAIN_PAPER_REVIEW_QUOTE_PROVIDER='PAYTM';MARKETBRAIN_PAPER_REVIEW_POLICY_ID='PAPER_PAYTM_TEST_100S_V1';MARKETBRAIN_PAPER_PUBLISHER_ENABLED='true';MARKETBRAIN_PAPER_PUBLISHER_ACTIVATION='REVIEW_ONLY';MARKETBRAIN_PAPER_PUBLISHER_CREDENTIAL_MODE='PROCESS_MEMORY'}
+ $baseline.Config.Env=@($baseline.Config.Env|Where-Object {-not $settings.ContainsKey(($_ -split '=',2)[0])})
+ foreach($key in $settings.Keys){$baseline.Config.Env+=($key+'='+$settings[$key])}
+ $mount='/run/marketbrain-publisher'
+ $options='rw,noexec,nosuid,nodev,size=65536,mode=0700,uid=0,gid=0'
+ if(@($Before.Mounts|Where-Object { $_.Destination -ceq $mount -and $_.Type -cne 'tmpfs' }).Count){throw 'PUBLISHER_MOUNT_CONFLICT'}
+ if($baseline.HostConfig.Tmpfs.PSObject.Properties[$mount] -and $baseline.HostConfig.Tmpfs.$mount -cne $options){throw 'PUBLISHER_TMPFS_CONFLICT'}
+ $baseline.HostConfig.Tmpfs|Add-Member NoteProperty $mount $options -Force
+ return $baseline
+}
 function Get-SupervisedDeploymentEnvironment($Before,[string]$Image) {
  $old=ConvertTo-PaperRuntimeEnvironment $Before.Config.Env
  if($old.MARKETBRAIN_EXECUTION_MODE -cne 'PAPER'){throw 'SUPERVISED_DEPLOY_PAPER_REQUIRED'}

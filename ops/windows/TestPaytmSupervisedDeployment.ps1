@@ -57,6 +57,16 @@ if($WithCompose){
   Check ($native.exitCode -eq 0) 'Supervised real Compose overlays resolve'
   Assert-SupervisedComposePlan ($native.stdout|ConvertFrom-Json) $fixture 'fixture:new'
   Check $true 'Resolved real Compose preserves settings and mounts'
+  $supervised=($native.stdout|ConvertFrom-Json).services.'marketbrain-service'
+  $fixture.Config.Env=@($supervised.environment.PSObject.Properties|ForEach-Object {$_.Name+'='+[string]$_.Value})
+  $baseline=Get-LockedPublisherBaseline $fixture
+  $native=Invoke-PaperRuntimeProcess $docker ($compose+@('-f','compose.paytm-supervised.yaml','-f','compose.paper-publisher.yaml','config','--format','json')) $repo 30
+  Check ($native.exitCode -eq 0) 'Publisher real Compose overlay resolves'
+  $publisherPlan=$native.stdout|ConvertFrom-Json
+  Assert-SupervisedComposePlan $publisherPlan $baseline 'fixture:new'
+  Check (@($publisherPlan.services.'marketbrain-service'.tmpfs).Count -eq 2) 'Both private control directories present'
+  $publisherPlan.services.'marketbrain-service'.environment.MARKETBRAIN_PAPER_REVIEW_QUOTE_PROVIDER='UPSTOX'
+  Reject {Assert-SupervisedComposePlan $publisherPlan $baseline 'fixture:new'} 'SUPERVISED_DEPLOY_ENVIRONMENT_DRIFT'
  }finally{Restore-SupervisedProcessEnvironment $savedCompose;Remove-Item -LiteralPath $empty -Force}
 }
 Write-Host "SUPERVISED_DEPLOYMENT_FIXTURES_PASSED: $count checks"
