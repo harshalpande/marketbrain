@@ -1,0 +1,178 @@
+# Called from the active supervised Paytm session. No scheduler or order endpoint.
+[CmdletBinding()]param(
+ [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$BatchId,
+ [Parameter(Mandatory)][Collections.IDictionary]$Report,
+ [Parameter(Mandatory)][scriptblock]$Checkpoint)
+$ErrorActionPreference='Stop'
+if($Report.runId -cne $BatchId -or $Report.status -cne 'TELEGRAM_REVIEW_IN_PROGRESS' -or
+   $Report.ordersEnabled -isnot [bool] -or $Report.ordersEnabled -or
+   $Report.quoteBatch.passed -ne $true -or $Report.identityBinding.status -cne 'IDENTITY_BOUND_FRESH_QUOTE' -or
+   $Report.identityBinding.identity.symbol -cne 'RELIANCE'){
+ throw 'SUPERVISED_TELEGRAM_FRESH_SESSION_REQUIRED'
+}
+. "$PSScriptRoot/PaperPublisherCustody.ps1"
+. "$PSScriptRoot/PaperRuntimeReview.ps1"
+$repo=(Resolve-Path "$PSScriptRoot/../..").Path
+$review='C:\MarketBrainData\Review'
+$marker=Join-Path $review 'telegram-review.pending'
+$gate=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PaperReviewWindowGuard.sql'))
+$roles=@('marketbrain_paper_review_writer','marketbrain-paper-publisher')
+$folders=@('PaperReviewWriter','PaperPublisher')
+$names=@('writer','publisher')
+$locks=@();$keys=@{};$hashes=@{};$attempted=@();$dbAttempt=$false
+$markerCreated=$false;$published=$false;$verified=$false;$cleanupOK=$true;$credential=$null
+
+function Db([string]$sql){
+ $result=Invoke-PaperInstallerPsql $psql marketbrain 5432 $admin ([Net.NetworkCredential]::new('',$credential).Password) $sql
+ if($result.exitCode -ne 0 -or $result.timedOut){throw 'SUPERVISED_TELEGRAM_DATABASE_CHECK_FAILED'}
+ return $result.stdout.Trim()
+}
+function LocalDocker([string[]]$commands,[byte[]]$bytes=$null){
+ $result=Invoke-PaperRuntimeProcess $docker (@('--host','npipe:////./pipe/docker_engine')+$commands) $repo 160 $bytes
+ if($result.exitCode -ne 0){throw 'SUPERVISED_TELEGRAM_CONTROL_FAILED'}
+ return $result.stdout.Trim()
+}
+function Control($command,$suffix,$expected,[byte[]]$bytes=$null){
+ $argsList=@('exec');if($null -ne $bytes){$argsList+='-i'}
+ $argsList+=@($container,'java','-cp','/app/control','in.marketbrain.paper.PaperRuntimeControl',$command)
+ if($command -ceq 'PUBLISH'){$argsList+=$BatchId}
+ if($suffix){$argsList+=$suffix}
+ Assert-PaperRuntimeControl ((LocalDocker $argsList $bytes)|ConvertFrom-Json) $expected
+}
+function Ledger {
+ $row=Db @'
+SELECT jsonb_build_array(a.cash,a.reserved,a.revision,a.tail,p.current_cash,
+ (SELECT count(*) FROM public.paper_ledger_order WHERE portfolio_id=1),
+ (SELECT count(*) FROM public.paper_ledger_fill WHERE portfolio_id=1),
+ (SELECT count(*) FROM public.paper_order WHERE paper_portfolio_id=1),
+ (SELECT count(*) FROM public.paper_fill f JOIN public.paper_order o ON o.id=f.paper_order_id WHERE o.paper_portfolio_id=1))
+FROM public.paper_ledger_account a JOIN public.paper_portfolio p ON p.id=a.portfolio_id
+WHERE p.id=1 AND p.active AND p.execution_mode='PAPER';
+'@
+ if(!$row){throw 'SUPERVISED_TELEGRAM_ACCOUNT_UNAVAILABLE'}
+ return $row
+}
+function Get-Receipts {
+ Db @"
+SELECT jsonb_object_agg(c.name,CASE WHEN p.receipt IS NULL THEN 'PENDING'
+ WHEN d.state='SENT' AND p.portfolio_id=1 AND r->>'version'='PAPER_APPROVAL_REVIEW_V1'
+ AND r->>'policyId'='PAPER_PAYTM_TEST_100S_V1' AND r->>'proposalId'=p.id
+ AND r->'actionExecutionEnabled'='false'::jsonb AND (r->>'status'<>'ACCEPTED_EXECUTION_BLOCKED' OR r->>'quoteHash' ~ '^[a-f0-9]{64}$')
+ THEN r->>'status' ELSE 'INVALID' END)
+FROM (VALUES ('ACCEPT'),('REJECT'),('EXPIRE')) c(name)
+LEFT JOIN public.paper_approval_proposal p ON p.id='PAYTM_TEST_${BatchId}_'||c.name
+LEFT JOIN public.paper_approval_delivery d ON d.proposal_id=p.id
+CROSS JOIN LATERAL (SELECT p.receipt::jsonb AS r) parsed;
+"@ | ConvertFrom-Json
+}
+try{
+ $psql=(Get-Item -LiteralPath 'C:\Program Files\PostgreSQL\18\bin\psql.exe').FullName
+ $docker=@(Get-Command docker.exe -CommandType Application)[0].Source
+ $container=LocalDocker @('ps','--no-trunc','-q','--filter','label=com.docker.compose.service=marketbrain-service')
+ if($container -cnotmatch '^[a-f0-9]{64}$'){throw 'SUPERVISED_TELEGRAM_CONTAINER_AMBIGUOUS'}
+ $dir=LocalDocker @('inspect','--format','{{index .Config.Labels "com.docker.compose.project.working_dir"}}',$container)
+ if([IO.Path]::GetFullPath($dir) -ine $repo){throw 'SUPERVISED_TELEGRAM_CONTAINER_IDENTITY'}
+ foreach($pair in @('EXECUTION_MODE=PAPER','PAPER_REVIEW_ENABLED=true','PAPER_REVIEW_QUOTE_PROVIDER=PAYTM','PAPER_PUBLISHER_ENABLED=true')){
+  $k,$v=$pair.Split('=')
+  if((LocalDocker @('exec',$container,'printenv',"MARKETBRAIN_$k")) -cne $v){throw 'SUPERVISED_TELEGRAM_CONFIGURATION_DRIFT'}
+ }
+ $install=Join-Path $review 'paper-writer-install-20261012-151121-ca9707876fe9.json'
+ if((Get-FileHash -LiteralPath $install).Hash -cne 'E213A645E4CD39D16E63BA69097E1D32B45E60DC49BF08EBE0B4B52DBD95B33D'){throw 'SUPERVISED_TELEGRAM_WRITER_IDENTITY'}
+ for($i=0;$i -lt 2;$i++){
+  $folder=Assert-PaperCustodyPath (Join-Path 'C:\MarketBrainData\Secrets' $folders[$i]);Assert-PaperPrivateAcl $folder
+  $locks+=[IO.File]::Open((Assert-PaperCustodyPath (Join-Path $folder 'credential.lock')),'Open','ReadWrite','None')
+  $entropy=if($i -eq 0){Get-PaperCredentialEntropy (Get-Content -Raw -LiteralPath $install|ConvertFrom-Json)}else{Get-PaperPublisherEntropy '8E0BAD905192D14F9C6E9FC90DA33451C35405E0557EB9AF9AE51545D55BAE1F'}
+  $payload=Read-PaperCredential (Join-Path $folder ($names[$i]+'.dpapi')) $entropy
+  try{
+   $keys[$i]=[Text.Encoding]::ASCII.GetBytes([Convert]::ToHexString($payload,0,32).ToLowerInvariant())
+   $hashes[$i]=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes((New-PaperCredentialVerifier $payload)))).ToLowerInvariant()
+  }finally{[Array]::Clear($payload,0,$payload.Length)}
+ }
+ Control STATUS '' LOCKED
+ Control STATUS '--publisher' LOCKED
+ Control CHECK '--operator' LOCKED
+ $admin=Read-Host 'PostgreSQL administrator username for the five-minute PAPER review window'
+ if($admin -cnotmatch '^[A-Za-z_][A-Za-z0-9_]{0,62}$'){throw 'SUPERVISED_TELEGRAM_ADMIN_INVALID'}
+ $credential=Read-Host 'Local PostgreSQL administrator password' -AsSecureString
+ $deadline=Db "SELECT to_char((clock_timestamp()+interval '5 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS.US')||'+00';"
+ if($deadline -cnotmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+00$'){throw 'SUPERVISED_TELEGRAM_DEADLINE_INVALID'}
+ $before=Ledger
+ $markerStream=[IO.File]::Open($marker,'CreateNew','Write','None')
+ try{$markerCreated=$true;$data=[Text.Encoding]::ASCII.GetBytes("$BatchId $deadline");$markerStream.Write($data,0,$data.Length);$markerStream.Flush($true)}finally{$markerStream.Dispose()}
+ $Report.telegramLeaseDeadline=$deadline
+ & $Checkpoint
+ $roleMatch="(rolname='$($roles[0])' AND encode(sha256(convert_to(rolpassword,'UTF8')),'hex')='$($hashes[0])') OR (rolname='$($roles[1])' AND encode(sha256(convert_to(rolpassword,'UTF8')),'hex')='$($hashes[1])')"
+ $open=@"
+DO `$lease`$ BEGIN
+ IF (SELECT count(*) FROM pg_authid WHERE $roleMatch)<>2 OR '$deadline'::timestamptz-clock_timestamp() NOT BETWEEN interval '4 minutes' AND interval '5 minutes' THEN RAISE EXCEPTION 'Window identity drift'; END IF;
+ ALTER ROLE marketbrain_paper_review_writer LOGIN VALID UNTIL '$deadline';
+ ALTER ROLE "marketbrain-paper-publisher" LOGIN VALID UNTIL '$deadline';
+END `$lease`$;
+COMMIT;
+SELECT 'OPEN';
+"@
+ $dbAttempt=$true
+ if((Db ($gate+[Environment]::NewLine+$open)) -cne 'OPEN'){throw 'SUPERVISED_TELEGRAM_LEASE_UNCERTAIN'}
+ foreach($i in 0,1){
+  $suffix=if($i -eq 1){'--publisher'}else{''}
+  $attempted+=@($i);Control UNLOCK $suffix UNLOCKED $keys[$i]
+ }
+ Control CHECK '--operator' UNLOCKED
+ Write-Host 'Open your private Telegram chat. Tap ACCEPT on the ACCEPT message and REJECT on the REJECT message immediately. Leave EXPIRE untouched until prompted.'
+ $published=$true
+ Control PUBLISH '--operator' THREE_SENT
+ $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=$false
+ do{
+  $receipts=Get-Receipts
+  $states=@($receipts.ACCEPT,$receipts.REJECT,$receipts.EXPIRE)
+  if(@($states|Where-Object {$_ -isnot [string] -or $_ -cnotmatch '^[A-Z_]{1,64}$'}).Count){throw 'SUPERVISED_TELEGRAM_RECEIPT_INVALID'}
+  if(($states -join '/') -cne ($Report.telegramReceipts -join '/')){$Report.telegramReceipts=$states;& $Checkpoint}
+  foreach($case in 'ACCEPT','REJECT','EXPIRE'){
+   $expected=@{ACCEPT='ACCEPTED_EXECUTION_BLOCKED';REJECT='REJECTED';EXPIRE='EXPIRED'}[$case]
+   $actual=$receipts.$case
+   if($actual -cnotin @('PENDING',$expected)){
+    if($actual -cmatch '^[A-Z_]{1,60}$'){$Report.applicationState=$actual}
+    throw 'SUPERVISED_TELEGRAM_DECISION_REVIEW_REQUIRED'
+   }
+  }
+  if($receipts.ACCEPT -ne 'PENDING' -and $receipts.REJECT -ne 'PENDING' -and $receipts.EXPIRE -ne 'PENDING'){break}
+  if(!$prompted -and $watch.Elapsed.TotalSeconds -ge 102){Write-Host 'Now tap REJECT on the EXPIRE message to record the expired decision.';$prompted=$true}
+  Write-Progress -Activity 'Telegram paper review' -Status "$($receipts.ACCEPT) / $($receipts.REJECT) / $($receipts.EXPIRE)" -PercentComplete ([Math]::Min(99,100*$watch.Elapsed.TotalSeconds/165))
+  Start-Sleep -Seconds 3
+ }while($watch.Elapsed.TotalSeconds -lt 165)
+ if($receipts.ACCEPT -cne 'ACCEPTED_EXECUTION_BLOCKED' -or $receipts.REJECT -cne 'REJECTED' -or $receipts.EXPIRE -cne 'EXPIRED'){throw 'SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE'}
+ if((Ledger) -cne $before){throw 'SUPERVISED_TELEGRAM_LEDGER_CHANGED'}
+ $Report.applicationState='ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED';$verified=$true
+}finally{
+ foreach($i in $attempted){
+  $suffix=if($i -eq 1){'--publisher'}else{''}
+  try{Control LOCK $suffix LOCKED}catch{$cleanupOK=$false}
+ }
+ if($dbAttempt){
+  try{
+   $close=@"
+BEGIN;
+SET LOCAL search_path=pg_catalog;
+DO `$lease`$ BEGIN
+ IF current_database()<>'marketbrain' OR (SELECT system_identifier FROM pg_control_system())<>7679149914381758260
+ OR NOT pg_try_advisory_xact_lock(1987654321,14) OR NOT pg_try_advisory_xact_lock(1987654321,15)
+ OR (SELECT count(*) FROM pg_authid WHERE ($roleMatch) AND (NOT rolcanlogin OR rolvaliduntil='$deadline'::timestamptz))<>2
+ THEN RAISE EXCEPTION 'Lease ownership uncertain'; END IF;
+ IF EXISTS(SELECT FROM pg_roles WHERE rolname='marketbrain_paper_review_writer' AND rolcanlogin) THEN ALTER ROLE marketbrain_paper_review_writer NOLOGIN VALID UNTIL 'infinity'; END IF;
+ IF EXISTS(SELECT FROM pg_roles WHERE rolname='marketbrain-paper-publisher' AND rolcanlogin) THEN ALTER ROLE "marketbrain-paper-publisher" NOLOGIN VALID UNTIL 'infinity'; END IF;
+END `$lease`$;
+COMMIT;
+"@
+   $null=Db $close
+   if((Db ($gate+[Environment]::NewLine+"ROLLBACK; SELECT 'CLOSED';")) -cne 'CLOSED'){throw 'readback'}
+  }catch{$cleanupOK=$false}
+ }
+ foreach($k in $keys.Values){[Array]::Clear($k,0,$k.Length)}
+ foreach($l in $locks){$l.Dispose()}
+ if($credential){$credential.Dispose()}
+ Write-Progress -Activity 'Telegram paper review' -Completed
+ if(!$cleanupOK){$Report.cleanup+='TELEGRAM_CLEANUP_FAILED';throw 'SUPERVISED_TELEGRAM_CLEANUP_FAILED'}
+ if($dbAttempt){$Report.cleanup+='TELEGRAM_CONTROLS_AND_ROLES_LOCKED'}
+ if($verified){& $Checkpoint}
+ if($markerCreated -and (!$published -or $verified)){[IO.File]::Delete($marker)}
+}

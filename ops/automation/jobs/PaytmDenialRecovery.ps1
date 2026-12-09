@@ -705,6 +705,7 @@ $v=$reader.ReadToEnd()|ConvertFrom-Json
  }finally{if($reader){$reader.Dispose()};if($stream){$stream.Dispose()}}
  if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or $v.ordersEnabled -ne $false){throw 'REPORT_SCOPE_REJECTED'}
 $safe=[ordered]@{runId=$v.runId;ordersEnabled=$false}
+ if($v.telegramReceipts){$t=@($v.telegramReceipts);if($t.Count -ne 3 -or @($t|Where-Object {$_ -isnot [string] -or $_ -cnotmatch '^[A-Z_]{1,64}$'}).Count){throw 'REPORT_RECEIPTS_INVALID'};$safe.telegramReceipts=$t}
  foreach($name in @('status','stage','failure','providerFailure','clockSource','applicationState')){
 $text=[string]$v.$name
   if($text -and $text -cnotmatch '^[A-Z0-9_]{1,100}$'){throw 'REPORT_FIELD_REJECTED'}

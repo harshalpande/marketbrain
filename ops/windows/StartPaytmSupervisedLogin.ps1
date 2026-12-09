@@ -8,6 +8,7 @@
  [switch]$TestCallbackReplay,
  [switch]$TestTransportFailure,
  [switch]$BindReviewIdentity,
+ [switch]$TestTelegramReview,
  [ValidatePattern('^[A-Z0-9][A-Z0-9&-]{0,29}$')][string]$QuoteSymbol,
  [ValidateRange(1,99999999)][int]$QuoteSecurityId=3456,
  [string]$ClockKeyPath,
@@ -51,6 +52,11 @@ function Invoke-LocalSupervised([string]$Command,$Body=$null) {
 }
 try {
  Save-SupervisedReport
+ if($TestTelegramReview){
+  if($TestCallbackReplay -or ($QuoteSymbol -and $QuoteSymbol -cne 'RELIANCE')){throw 'SUPERVISED_TELEGRAM_ARGUMENT_CONFLICT'}
+  $TestQuotes=$true;$RequireFreshQuotes=$true;$BindReviewIdentity=$true;$QuoteSymbol='RELIANCE'
+  if(Test-Path -LiteralPath 'C:\MarketBrainData\Review\telegram-review.pending'){throw 'SUPERVISED_PREVIOUS_BATCH_RECONCILIATION_REQUIRED'}
+ }
  if($BindReviewIdentity -and (-not $TestQuotes -or -not $QuoteSymbol -or -not $RequireFreshQuotes -or $TestTransportFailure -or $TestSessionExpiry -or $TestSessionRestart)){throw 'SUPERVISED_IDENTITY_ARGUMENT_CONFLICT'}
  if($TestTransportFailure -and (-not $TestQuotes -or -not $QuoteSymbol -or $RequireFreshQuotes -or $TestSessionExpiry -or $TestSessionRestart)){throw 'SUPERVISED_TRANSPORT_ARGUMENT_CONFLICT'}
  if($RequireFreshQuotes -and (-not $TestQuotes -or -not $QuoteSymbol)){throw 'SUPERVISED_FRESH_REQUIRES_MAPPED_QUOTES'}
@@ -180,6 +186,11 @@ try {
   Save-SupervisedReport
   if($RequireFreshQuotes -and -not $report.quoteBatch.passed){throw 'SUPERVISED_FRESH_QUOTES_NOT_OBSERVED'}
   $report.status=if($fresh -eq 3 -and $BindReviewIdentity){'SUPERVISED_IDENTITY_BOUND_FRESH_QUOTES_PASSED'}elseif($fresh -eq 3){'SUPERVISED_QUOTE_READ_PASSED_MAPPING_PENDING'}else{'SUPERVISED_QUOTE_CAPTURED_FRESHNESS_PENDING'}
+ }
+ if($TestTelegramReview){
+  $report.stage='TELEGRAM_REVIEW';$report.status='TELEGRAM_REVIEW_IN_PROGRESS';Save-SupervisedReport
+  & "$PSScriptRoot/InvokePaperTelegramBatch.ps1" -BatchId $id -Report $report -Checkpoint {Save-SupervisedReport}
+  $report.status='SUPERVISED_TELEGRAM_THREE_RECEIPTS_VERIFIED';Save-SupervisedReport
  }
  if($TestTransportFailure){
   $report.stage='TRANSPORT_FAILURE';Save-SupervisedReport

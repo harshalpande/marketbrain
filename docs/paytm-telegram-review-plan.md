@@ -282,3 +282,11 @@ Queue job 9657cb3e-6478-4fce-acbf-aee50a8007c2 verified all six fields on the sp
 On 9 December the owner confirmed the expected private Telegram reply to `/status`. This closes the phone round-trip check. The three paper decision receipts are still pending.
 
 Before the combined button test, run `ops/windows/TestPaperReviewWindow.ps1` on the spare under PowerShell 7. Enter the PostgreSQL administrator credential locally. The single-role probes tested 90-second and 120-second login windows separately. This rehearsal checks that both roles can share one five-minute deadline on the accepted cluster, rolls back the transaction and verifies their disabled state in a new session. It can run outside market hours. Success prints `JOINT_WINDOW_ROLLBACK_VERIFIED`. The report collector recognizes `paper-publisher-window-*.json`. The subsequent market-hours run needs a supervised Paytm login and three phone actions in one batch.
+
+### 9 December 2026 — Joint window accepted and combined phone test prepared
+
+Collection job `4d792c83-2121-42b5-b697-a6937ff803c8` retrieved rehearsal run `9b52cc2ef55e458f8951abf2b8d67320` (SHA256 `E89DCE9A06C71C612926D64FA45B47A3E57B5B43BD7DB67521FF28626D8E11BB`). Both stages exited 0. Independent readback confirmed both database roles disabled. Elapsed time was 13.83 seconds.
+
+During market hours, run `StartPaytmSupervisedLogin.ps1 -TestTelegramReview` on the spare. Have the paired phone available before login. The launcher fetches fresh identity-bound RELIANCE quotes, uses both local credential envelopes, then sends one batch. Tap ACCEPT on the ACCEPT case, REJECT on the REJECT case, and wait for the console prompt before tapping REJECT on EXPIRE. A successful run verifies three persisted receipts, compares account balances, revision, ledger hash and order/fill counts, locks the two controls and checks both database roles are disabled. Paper execution stays disabled. Automatic collection includes the receipt statuses in ACCEPT, REJECT, EXPIRE order.
+
+The report ID is also the proposal batch ID. An uncertain send or cleanup leaves `C:\MarketBrainData\Review\telegram-review.pending` with the batch ID and database deadline for reconciliation. Preserve that file on failure. An expired password lifetime alone does not establish role cleanup. Read the report before another attempt.

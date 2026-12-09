@@ -1,0 +1,48 @@
+# Isolate external boundaries. Exercise the actual orchestration, durable marker and cleanup.
+$ErrorActionPreference='Stop'
+$source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'InvokePaperTelegramBatch.ps1'))
+$entry=$source.IndexOf("try{`n "+'$psql=',[StringComparison]::Ordinal)
+if($entry -lt 0){$source=$source.Replace("`r`n","`n");$entry=$source.IndexOf("try{`n "+'$psql=',[StringComparison]::Ordinal)}
+$run=$source.IndexOf(' $deadline=Db ',[StringComparison]::Ordinal)
+if($entry -lt 0 -or $run -lt $entry){throw 'Fixture initialization boundary changed.'}
+$fixture=@'
+$marker=$fixtureMarker;$roles=@('writer','publisher');$hashes=@('w','p')
+$keys=@{};$locks=@();$attempted=@();$credential=$null;$dbAttempt=$false
+$published=$false;$verified=$false;$markerCreated=$false;$cleanupOK=$true
+$gate=$fixtureGuard
+function Db($sql){
+ if($sql -match 'SELECT to_char'){return '2026-12-09 08:00:00.123456+00'}
+ if($sql -match "SELECT 'OPEN'"){
+  if(!$sql.Contains($gate) -or !$sql.Contains('DO $lease$') -or !$sql.Contains('COMMIT;')){throw 'Fixture SQL scope'}
+  $trace.Add('OPEN');if($scenario -eq 'open-uncertain'){throw 'Lost acknowledgement'};return 'OPEN'
+ }
+ if($sql -match "SELECT 'CLOSED'"){$trace.Add('READBACK');return 'CLOSED'}
+ if($sql -match 'Lease ownership uncertain'){$trace.Add('REVOKE');if($scenario -eq 'revoke-failure'){throw 'Simulated failure'};return ''}
+ throw 'Unexpected SQL'
+}
+function Ledger {if($scenario -eq 'ledger-change' -and $published){return 'different'};return 'baseline'}
+function Control($command,$suffix,$expected,$bytes){
+ $trace.Add("$command/$suffix")
+ if($command -eq 'PUBLISH' -and $scenario -eq 'unknown-send'){throw 'Uncertain acknowledgement'}
+}
+function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE='EXPIRED'}}
+try{
+'@
+$body=[scriptblock]::Create($fixture+"`n"+$source.Substring($run))
+$fixtureGuard=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PaperReviewWindowGuard.sql'))
+foreach($scenario in 'ok','open-uncertain','unknown-send','stale','ledger-change','revoke-failure'){
+ $BatchId=[guid]::NewGuid().ToString('N')
+ $fixtureMarker=Join-Path ([IO.Path]::GetTempPath()) ("mb-telegram-fixture-"+$BatchId)
+ $Report=@{cleanup=@()};$Checkpoint={};$trace=[Collections.Generic.List[string]]::new()
+ $failed=$false
+ try{
+  try{& $body}catch{$failed=$true}
+  $keep=$scenario -cin @('unknown-send','stale','ledger-change','revoke-failure')
+  if($failed -ne ($scenario -ne 'ok') -or [IO.File]::Exists($fixtureMarker) -ne $keep){throw "Fixture outcome failed for $scenario"}
+  $sends=@($trace|Where-Object {$_ -eq 'PUBLISH/--operator'}).Count
+  if($sends -ne [int]($scenario -ne 'open-uncertain') -or !$trace.Contains('REVOKE')){throw "Fixture dispatch failed for $scenario"}
+  if($sends -and (!$trace.Contains('LOCK/') -or !$trace.Contains('LOCK/--publisher'))){throw "Fixture lock failed for $scenario"}
+  if($scenario -eq 'ok' -and ($Report.applicationState -ne 'ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED' -or !$trace.Contains('READBACK'))){throw 'Receipt or readback missing'}
+ }finally{if([IO.File]::Exists($fixtureMarker)){[IO.File]::Delete($fixtureMarker)}}
+}
+Write-Host 'PASS: six paper Telegram batch workflow scenarios.'
