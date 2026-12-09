@@ -24,6 +24,11 @@ function Invoke-PaperCatalogProcess($Executable,[string[]]$Arguments,$WorkingDir
         Check ($Arguments -contains '--read-only' -and $Arguments -contains '--cap-drop=ALL') 'restricted client'
         $v=@{version='PAPER_PUBLISHER_CREDENTIAL_V1';status='PUBLISHER_CREDENTIAL_VERIFIED_LOGIN_DISABLED';disabledStateVerified=$true;credentialVerified=$true;commitOutcome='COMMITTED';loginEnabled=$false;actionExecutionEnabled=$false};if($Arguments -contains '--verify-only'){$v.status='HBA_RULE_INVENTORY_CAPTURED';$v.commitOutcome='NOT_ATTEMPTED'}
         if($Arguments -contains '--plan-access'){$v.status='PUBLISHER_HBA_PLAN_READY';$v.originalHash='A'*64;$v.candidateHash='B'*64;$v.commitOutcome='EXISTING_MATCH_NO_CHANGE'}
+        if($Arguments -contains '--test-login'){
+            Check ($InputText -cmatch '^0{64}\n\{') 'publisher secret supplied through stdin'
+            $v.status='PUBLISHER_CONNECTION_VERIFIED_LOGIN_DISABLED'
+            $v.commitOutcome=if($script:case -eq 'unrevoked'){'UNKNOWN_AFTER_ATTEMPT'}else{'LOGIN_REVOKED'}
+        }
         if($script:case -eq 'unsafe'){$v.loginEnabled=$true}
         if($script:case -eq 'timeout'){$timeout=$true;$code=-999}
     if($script:case -eq 'sql'){$code=1;$v.status='STOPPED_REVIEW_REQUIRED';$v.commitOutcome='NOT_ATTEMPTED';$v.failureType='PSQLException';$v.sqlState='28P01'};if($script:case -eq 'after-commit'){$code=1;$v.status='STOPPED_REVIEW_REQUIRED'}
@@ -42,6 +47,9 @@ $preflight=Join-Path $root 'preflight.json'
 $installation=Join-Path $root 'paper-publisher-install-20261127-140000-ffffffffffff.json'
 @{target=@{database='marketbrain';databaseOid=42}}|ConvertTo-Json|Set-Content $installation
 $installHash=(Get-FileHash $installation).Hash
+$access=Join-Path $root 'paper-publisher-access-20261209-105213-325dde679465.json'
+[IO.File]::WriteAllText($access,'access fixture')
+$source=$source.Replace('7857EE60B45FB2437AA11444353821D4C03A187BC0F67637ADBF8BA6A514D7A7',(Get-FileHash $access).Hash)
 $source=$source.Replace('8E0BAD905192D14F9C6E9FC90DA33451C35405E0557EB9AF9AE51545D55BAE1F',$installHash).Replace("'C:\MarketBrainData\Secrets\PaperPublisher'",("'"+$root+"'"))
 $runner=[scriptblock]::Create($source)
 [IO.File]::WriteAllText((Join-Path $root 'credential.lock'),'')
@@ -52,14 +60,16 @@ function Read-PaperCredential($p,$e){return ,(New-Object byte[] 48)}
 function New-PaperCredentialVerifier($b){return 'PRIVATE_VERIFIER'}
 @{version='PAPER_PUBLISHER_CUSTODY_BUNDLE_V1';status='PUBLISHER_CUSTODY_VERIFIED_DATABASE_STAGING_PENDING';custodyVerified=$true;custodyRetained=$true;acceptedInstallationSha256=$installHash}|ConvertTo-Json|Set-Content $preflight
 $hash=(Get-FileHash $preflight).Hash
-foreach($script:case in @('pass','plan','verify','stopped','build','unsafe','timeout','sql','unknown','after-commit','hash')) {
+foreach($script:case in @('pass','plan','verify','login','unrevoked','stopped','build','unsafe','timeout','sql','unknown','after-commit','hash')) {
     $script:calls=@();$failed=$false;$directory=Join-Path $root $script:case
     [void](New-Item -ItemType Directory -Path $directory -Force);Copy-Item $installation $directory
     $expectedHash=if($script:case -eq 'hash'){'D'*64}else{$hash}
-    try{& $runner -AcceptedCustodySha256 $expectedHash -CustodyPath $preflight -OutputDirectory $directory -VerifyOnly:($script:case -eq 'verify') -PlanAccess:($script:case -eq 'plan')}catch{$failed=$true}
-    Check ($failed -eq ($script:case -notin @('pass','plan','verify'))) 'failure propagation'
+    Copy-Item $access $directory
+    try{& $runner -AcceptedCustodySha256 $expectedHash -CustodyPath $preflight -OutputDirectory $directory -VerifyOnly:($script:case -eq 'verify') -PlanAccess:($script:case -eq 'plan') -TestLogin:($script:case -in @('login','unrevoked'))}catch{$failed=$true}
+    Check ($failed -eq ($script:case -notin @('pass','plan','verify','login'))) 'failure propagation'
     $files=@(Get-ChildItem $directory -Filter 'paper-publisher-credential-*.json');Check ($files.Count -eq 1) 'single report'
     $raw=Get-Content $files[0].FullName -Raw;$r=$raw|ConvertFrom-Json
+    if($script:case -eq 'login'){Check ($r.commitOutcome -ceq 'LOGIN_REVOKED' -and $r.status -ceq 'PUBLISHER_CONNECTION_VERIFIED_LOGIN_DISABLED' -and -not $raw.Contains('0'*64)) 'revoked and redacted'}
     Check (-not $raw.Contains('LOCAL_ADMIN_SECRET') -and -not $raw.Contains('LOCAL_APP_SECRET')) 'report redaction';Check (-not $raw.Contains('PRIVATE_VERIFIER')) 'verifier redaction'
     Check (-not $r.applicationRestartRequested -and -not $r.actionExecutionEnabled) 'no activation requested'
     Check (@($script:calls|Where-Object {$_ -contains 'run'}).Count -le 1) 'no automatic retries'

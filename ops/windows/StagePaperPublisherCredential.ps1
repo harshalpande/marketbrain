@@ -1,9 +1,10 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param([Parameter(Mandatory)][ValidatePattern('^[A-Fa-f0-9]{64}$')][string]$AcceptedCustodySha256,
-      [string]$CustodyPath,[string]$OutputDirectory='C:\MarketBrainData\Review',[switch]$VerifyOnly,[switch]$PlanAccess)
+      [string]$CustodyPath,[string]$OutputDirectory='C:\MarketBrainData\Review',[switch]$VerifyOnly,[switch]$PlanAccess,[switch]$TestLogin)
 $ErrorActionPreference='Stop'
 if($PlanAccess){$VerifyOnly=$true}
+if($TestLogin -and $VerifyOnly){throw 'Select a single publisher operation.'}
 . (Join-Path $PSScriptRoot 'PaperPublisherCustody.ps1')
 . (Join-Path $PSScriptRoot 'NumericalHistoryEvidence.ps1')
 . (Join-Path $PSScriptRoot 'PaperWriterPreflight.ps1')
@@ -34,7 +35,14 @@ function SameRuntime($Current) {
     foreach($key in $runtime.Keys){if($values[$key] -cne $runtime[$key]){throw 'Runtime database configuration changed.'}}
 }
 try {
-    Stage 0 'Stage the existing publisher credential with login disabled. No application activation or Telegram sends.'
+    if($TestLogin){
+        Stage 0 'Verify the accepted access report before testing the publisher connection.'
+        $access=Join-Path $OutputDirectory 'paper-publisher-access-20261209-105213-325dde679465.json'
+        if((Get-FileHash -LiteralPath $access).Hash -cne '7857EE60B45FB2437AA11444353821D4C03A187BC0F67637ADBF8BA6A514D7A7'){throw 'Access evidence changed.'}
+        $report.acceptedAccessSha256=(Get-FileHash -LiteralPath $access).Hash
+        $probe='marketbrain-service/src/main/java/in/marketbrain/paper/PaperPublisherLoginProbe.java'
+        $report.manifest[$probe]=(Get-FileHash -LiteralPath (Join-Path $repo $probe)).Hash
+    }else{Stage 0 'Verify publisher custody and the selected operation.'}
     if(-not $CustodyPath){$CustodyPath=(Get-ChildItem -LiteralPath $OutputDirectory -File -Filter 'paper-publisher-custody-*.json'|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1).FullName}
     $file=Get-Item -LiteralPath (Assert-PaperCustodyPath $CustodyPath)
     if($file.Length -gt 2097152 -or (Get-FileHash -LiteralPath $file.FullName).Hash -ine $AcceptedCustodySha256){throw 'Accepted custody not found or changed.'}
@@ -67,8 +75,8 @@ try {
     if($imageId -cnotmatch '^sha256:[a-f0-9]{64}$'){throw 'Image identity unavailable.'}
     SameRuntime (Inspect $before.Id)
     Stage 50 'Administrator credentials stay local and pass to the client only through stdin.'
-    Write-Host ('Target database: {0}; OID {1}; schema public. Credential staging retains NOLOGIN and existing permissions. VerifyOnly changes nothing.' -f $report.target.database,$report.target.databaseOid)
-    if(-not $VerifyOnly) {
+    Write-Host ('Target database: {0}; OID {1}; schema public.' -f $report.target.database,$report.target.databaseOid)
+    if(-not $VerifyOnly -and -not $TestLogin) {
 
         if((Read-Host 'Avoid concurrent schema or role administration. Type STAGE_DISABLED to stage the existing credential after rollback rehearsal') -cne 'STAGE_DISABLED'){throw 'Installation not requested.'}
     }
@@ -77,9 +85,12 @@ try {
     $secure=Read-Host 'PostgreSQL administrator password (not Windows password)' -AsSecureString
     $payload=@{url=$runtime.MARKETBRAIN_DB_URL;user=$admin;password=[Net.NetworkCredential]::new('', $secure).Password;database=$report.target.database;databaseOid=$report.target.databaseOid;schema='public';verifier=$verifier}|ConvertTo-Json -Compress
     SameRuntime (Inspect $before.Id)
-    Stage 65 'Rehearse password staging, verify rollback, commit and read back. Login remains disabled.'
+    if($TestLogin){
+        Stage 65 'Test denial, one read-only login with a 90-second password validity limit, revocation and final denial.'
+        $payload=([BitConverter]::ToString($credentialBytes,0,32)).Replace('-','').ToLowerInvariant()+[char]10+$payload
+    }else{Stage 65 'Run the selected publisher credential operation and verify the disabled role.'}
     $report.databaseWritesRequested=(-not $VerifyOnly);$report.commitOutcome=if($VerifyOnly){'NOT_ATTEMPTED'}else{'UNKNOWN_AFTER_ATTEMPT'};$attempted=$true;Save
-    $mode=if($PlanAccess){'--plan-access'}elseif($VerifyOnly){'--verify-only'}else{'--stage-disabled'}
+    $mode=if($TestLogin){'--test-login'}elseif($PlanAccess){'--plan-access'}elseif($VerifyOnly){'--verify-only'}else{'--stage-disabled'}
     $raw=Native 'installation' @('run','--rm','-i','--name',$name,'--read-only','--cap-drop=ALL','--security-opt=no-new-privileges:true','--pids-limit=64','--memory=256m','--cpus=1','--tmpfs','/tmp:rw,noexec,nosuid,size=16m','--add-host','host.docker.internal:host-gateway','--entrypoint','java',$imageId,'-Xmx128m','-cp','/verification/classes:/verification/lib/*','in.marketbrain.paper.PaperPublisherCredential',$mode) 180 $payload
     $payload=$null;$secure.Dispose();$secure=$null
     if($raw.Length -gt 8192){throw 'Rehearsal output too large.'}
@@ -90,11 +101,14 @@ try {
     }
     if($receipt.PSObject.Properties['commitOutcome'] -and $receipt.commitOutcome -cin @('NOT_ATTEMPTED','UNKNOWN_AFTER_ATTEMPT','COMMITTED','EXISTING_MATCH_NO_CHANGE')){$report.commitOutcome=$receipt.commitOutcome}
     if($report.failureCode){throw 'Installation process failed; do not retry. Use VerifyOnly to reconcile.'}
-    $expected=if($PlanAccess){'PUBLISHER_HBA_PLAN_READY'}elseif($VerifyOnly){'HBA_RULE_INVENTORY_CAPTURED'}else{'PUBLISHER_CREDENTIAL_VERIFIED_LOGIN_DISABLED'}
+    $expected=if($TestLogin){'PUBLISHER_CONNECTION_VERIFIED_LOGIN_DISABLED'}elseif($PlanAccess){'PUBLISHER_HBA_PLAN_READY'}elseif($VerifyOnly){'HBA_RULE_INVENTORY_CAPTURED'}else{'PUBLISHER_CREDENTIAL_VERIFIED_LOGIN_DISABLED'}
     if($receipt.version -cne 'PAPER_PUBLISHER_CREDENTIAL_V1' -or $receipt.status -cne $expected -or $receipt.disabledStateVerified -isnot [bool] -or -not $receipt.disabledStateVerified){throw 'Disabled state unverified.'}
     if($receipt.credentialVerified -isnot [bool] -or -not $receipt.credentialVerified){throw 'Credential readback unverified.'}
     foreach($flag in @('loginEnabled','actionExecutionEnabled')){if($receipt.$flag -isnot [bool] -or $receipt.$flag){throw 'Unsafe installation receipt.'}}
-    if(-not $VerifyOnly -and $report.commitOutcome -cnotin @('COMMITTED','EXISTING_MATCH_NO_CHANGE')){throw 'Commit not established.'}
+    if($TestLogin){
+        if($receipt.commitOutcome -cne 'LOGIN_REVOKED'){throw 'Revocation unverified.'}
+        $report.commitOutcome=$receipt.commitOutcome
+    }elseif(-not $VerifyOnly -and $report.commitOutcome -cnotin @('COMMITTED','EXISTING_MATCH_NO_CHANGE')){throw 'Commit not established.'}
     if($PlanAccess -and ($receipt.originalHash -cnotmatch '^[A-F0-9]{64}$' -or $receipt.candidateHash -cnotmatch '^[A-F0-9]{64}$' -or $receipt.originalHash -ceq $receipt.candidateHash)){throw 'Plan hashes invalid.'}
     $report.catalog=$receipt
     SameRuntime (Inspect $before.Id);$report.runtimeConfigurationMatched=$true
@@ -110,5 +124,5 @@ finally {
     Stage 100 $report.status;Write-Progress -Activity 'Disabled publisher credential staging' -Completed
     Write-Host "Share this ONE file: $path"
 }
-if($report.status -cnotin @('PUBLISHER_CREDENTIAL_VERIFIED_LOGIN_DISABLED','HBA_RULE_INVENTORY_CAPTURED','PUBLISHER_HBA_PLAN_READY')){throw 'Credential staging needs review. Preserve custody and report; use VerifyOnly after an uncertain result.'}
+if($report.status -cnotin @('PUBLISHER_CONNECTION_VERIFIED_LOGIN_DISABLED','PUBLISHER_CREDENTIAL_VERIFIED_LOGIN_DISABLED','HBA_RULE_INVENTORY_CAPTURED','PUBLISHER_HBA_PLAN_READY')){throw 'Publisher operation needs review. Preserve the report for reconciliation.'}
 

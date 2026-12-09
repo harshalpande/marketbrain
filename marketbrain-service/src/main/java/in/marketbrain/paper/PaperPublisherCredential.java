@@ -6,7 +6,7 @@ import java.io.*;
 import java.sql.*;
 import java.util.*;
 
-/** Local stdin-only credential staging. Never enables login or changes application rows. */
+/** Local stdin-only publisher administration. */
 public final class PaperPublisherCredential {
     static void validateVerifier(String value) {
         if(value==null||!value.matches("^SCRAM-SHA-256\\$4096:[A-Za-z0-9+/]{22}==\\$[A-Za-z0-9+/]{43}=:[A-Za-z0-9+/]{43}=$"))
@@ -86,16 +86,26 @@ public final class PaperPublisherCredential {
         report.put("commitOutcome","NOT_ATTEMPTED");report.put("actionExecutionEnabled",false);
         Properties props=null;int exit=1;long start=System.nanoTime();
         try {
-            if(args.length!=1||!Set.of("--stage-disabled","--verify-only","--plan-access").contains(args[0]))throw new IllegalArgumentException("Explicit mode required");
+            if(args.length!=1||!Set.of("--stage-disabled","--verify-only","--plan-access","--test-login").contains(args[0]))throw new IllegalArgumentException("Explicit mode required");
+            String loginPassword=null;
+            if(args[0].equals("--test-login")){
+                byte[] prefix=System.in.readNBytes(65);
+                try{
+                    if(prefix.length!=65||prefix[64]!='\n')throw new IllegalArgumentException("Invalid login input");
+                    loginPassword=new String(prefix,0,64,java.nio.charset.StandardCharsets.US_ASCII);
+                }finally{Arrays.fill(prefix,(byte)0);}
+            }
             var request=read(System.in);props=PaperPublisherRehearsal.properties(request.connection());
             props.setProperty("ApplicationName","marketbrain-publisher-credential");
-            try(var c=DriverManager.getConnection(request.connection().url(),props)){
+            if(loginPassword!=null){
+                PaperPublisherLoginProbe.probe(request,loginPassword,report);
+            }else try(var c=DriverManager.getConnection(request.connection().url(),props)){
                 boolean verifyOnly=!args[0].equals("--stage-disabled");
                 execute(c,request.connection().target(),request.verifier(),verifyOnly,report);
                 if(args[0].equals("--plan-access"))report.putAll(PaperPublisherAccessPlan.observe(c));
                 else if(verifyOnly)report.putAll(reviewAccess(c));
             }exit=0;
-        }catch(Exception e){report.put("failureType",e.getClass().getSimpleName());if(e instanceof SQLException s&&s.getSQLState()!=null&&s.getSQLState().matches("[A-Z0-9]{5}"))report.put("sqlState",s.getSQLState());}
+        }catch(Exception e){report.put("status","STOPPED_REVIEW_REQUIRED");report.put("failureType",e.getClass().getSimpleName());if(e instanceof SQLException s&&s.getSQLState()!=null&&s.getSQLState().matches("[A-Z0-9]{5}"))report.put("sqlState",s.getSQLState());}
         finally{if(props!=null)props.clear();}
         report.put("elapsedSeconds",(System.nanoTime()-start)/1e9);System.out.println(new ObjectMapper().writeValueAsString(report));System.exit(exit);
     }
