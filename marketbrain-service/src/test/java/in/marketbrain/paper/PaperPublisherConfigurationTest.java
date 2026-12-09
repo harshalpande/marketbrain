@@ -15,6 +15,7 @@ import static org.mockito.Mockito.*;
 class PaperPublisherConfigurationTest {
     static class Fixture extends PaperPublisherConfiguration {
         @Override @Bean PaperRuntimeControlServer paperPublisherControlServer(PaperPublisherRuntime runtime){return mock(PaperRuntimeControlServer.class);}
+        @Override @Bean PaperRuntimeControlServer paperPublisherOperatorServer(PaperPublisherRuntime runtime, PaperRuntimeCredential writer){return mock(PaperRuntimeControlServer.class);}
     }
     final PaytmPaperReviewAdapter quotes=mock(PaytmPaperReviewAdapter.class);
     final PaperApprovalHttp.BoundedTransport transport=mock(PaperApprovalHttp.BoundedTransport.class);
@@ -26,6 +27,7 @@ class PaperPublisherConfigurationTest {
             .withBean(MarketBrainProperties.class,()->app)
             .withBean(PaperTelegramReviewConfiguration.Settings.class,()->new PaperTelegramReviewConfiguration.Settings(target,null,PaperReviewTestPolicy.paytmPolicy(),true))
             .withBean(PaperApprovalCallback.class,()->mock(PaperApprovalCallback.class))
+            .withBean(PaperRuntimeCredential.class,PaperRuntimeCredential::new)
             .withBean(PaytmPaperReviewAdapter.class,()->quotes).withBean(PaperApprovalHttp.BoundedTransport.class,()->transport)
             .withPropertyValues("marketbrain.paper.publisher.enabled=true","marketbrain.paper.publisher.activation=REVIEW_ONLY",
                 "marketbrain.paper.publisher.credential-mode=PROCESS_MEMORY","marketbrain.paper.approval-key-file="+java.nio.file.Path.of("existing-key").toAbsolutePath());

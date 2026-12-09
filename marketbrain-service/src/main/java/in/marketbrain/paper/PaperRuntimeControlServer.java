@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 /** Local OS-user authority, not an HTTP endpoint. Only socket metadata is stored, never password bytes. */
 public final class PaperRuntimeControlServer implements AutoCloseable {
     private final PaperRuntimeCredential credential;
+    private final PaperPublisherOperator operator;
     private final Path socket;
     private final ServerSocketChannel listener;
     private final Object socketKey;
@@ -22,9 +23,13 @@ public final class PaperRuntimeControlServer implements AutoCloseable {
     private volatile SocketChannel active;
 
     public PaperRuntimeControlServer(PaperRuntimeCredential credential, Path directory) throws IOException {
+        this(credential, directory, null);
+    }
+    PaperRuntimeControlServer(PaperRuntimeCredential credential, Path directory, PaperPublisherOperator operator) throws IOException {
         this.credential = java.util.Objects.requireNonNull(credential);
+        this.operator = operator;
         requirePrivateDirectory(directory);
-        socket = directory.resolve("control.sock");
+        socket = directory.resolve(operator == null ? "control.sock" : "operator.sock");
         // A stale socket requires reviewed operator recovery. Never delete an unknown path at startup.
         if (Files.exists(socket, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Control socket already exists");
         listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
@@ -63,6 +68,7 @@ public final class PaperRuntimeControlServer implements AutoCloseable {
                     try {
                         frame = PaperRuntimeControl.receive(channel, 71, deadline);
                         String response = apply(frame);
+                        deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
                         PaperRuntimeControl.send(channel, response.getBytes(StandardCharsets.US_ASCII), deadline);
                     } finally { if (frame != null) Arrays.fill(frame, (byte)0); }
                 } catch (Exception refused) { /* Bounded malformed/abandoned request. Never log bytes or provider errors. */ }
@@ -74,6 +80,7 @@ public final class PaperRuntimeControlServer implements AutoCloseable {
         }
     }
     private String apply(byte[] frame) {
+        if (operator != null) return operator.apply(new String(frame, StandardCharsets.US_ASCII));
         if (Arrays.equals(frame, "STATUS".getBytes(StandardCharsets.US_ASCII)))
             return credential.ready() ? "UNLOCKED" : "LOCKED";
         if (Arrays.equals(frame, "LOCK".getBytes(StandardCharsets.US_ASCII))) { credential.lock(); return "LOCKED"; }

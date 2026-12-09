@@ -31,4 +31,8 @@ public class PaperPublisherConfiguration {
     @Bean(destroyMethod="close") PaperRuntimeControlServer paperPublisherControlServer(PaperPublisherRuntime runtime) throws java.io.IOException {
         return new PaperRuntimeControlServer(runtime.credential(),CONTROL);
     }
+    @Bean(destroyMethod="close") PaperRuntimeControlServer paperPublisherOperatorServer(PaperPublisherRuntime runtime,
+            PaperRuntimeCredential writer) throws java.io.IOException {
+        return new PaperRuntimeControlServer(runtime.credential(), CONTROL, new PaperPublisherOperator(runtime,writer::ready));
+    }
 }

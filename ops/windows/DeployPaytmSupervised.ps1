@@ -95,7 +95,9 @@ try{
    $receipt=(Invoke-SupervisedDocker $argsForStatus 'VERIFY_LOCK')|ConvertFrom-Json
    if($receipt.version -cne 'PAPER_RUNTIME_CONTROL_V1' -or $receipt.state -cne 'LOCKED' -or $receipt.actionExecutionEnabled -ne $false){throw 'PUBLISHER_CONTROL_LOCK_UNVERIFIED'}
   }
-  $report.status='PUBLISHER_DEPLOYED_BOTH_CONTROLS_LOCKED'
+  $operator=(Invoke-SupervisedDocker @('exec',$after.Id,'java','-cp','/app/control','in.marketbrain.paper.PaperRuntimeControl','CHECK','--operator') 'VERIFY_OPERATOR')|ConvertFrom-Json
+  if($operator.version -cne 'PAPER_RUNTIME_CONTROL_V1' -or $operator.state -cne 'LOCKED' -or $operator.actionExecutionEnabled -ne $false){throw 'PUBLISHER_OPERATOR_LOCK_UNVERIFIED'}
+  $report.status='PUBLISHER_OPERATOR_DEPLOYED_LOCKED'
  }
 }catch{$report.failure=if($_.Exception.Message -cmatch '^[A-Z][A-Z0-9_]+$'){$_.Exception.Message}else{'SUPERVISED_DEPLOY_STEP_FAILED'};$report.failureLine=$_.InvocationInfo.ScriptLineNumber}
 finally{
