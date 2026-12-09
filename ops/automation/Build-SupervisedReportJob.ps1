@@ -76,8 +76,16 @@ $source=$source.Replace("`r`n","`n")
 $tokens=$null;$errors=$null
 $null=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'SUPERVISED_REPORT_PARSE_FAILED'}
-foreach($token in @($tokens|Where-Object {$_.Kind -eq 'Comment' -and $_.Text -match '^# ' }|Sort-Object {$_.Extent.StartOffset} -Descending)){
- $source=$source.Remove($token.Extent.StartOffset,$token.Extent.EndOffset-$token.Extent.StartOffset)
+foreach($token in @($tokens|Sort-Object {$_.Extent.StartOffset} -Descending)){
+ $offset=$token.Extent.StartOffset
+ if($token.Kind -eq 'Comment' -and $token.Text -match '^# '){
+  $source=$source.Remove($offset,$token.Extent.EndOffset-$offset)
+ }elseif($token.Kind -eq 'Variable' -and $token.Extent.StartColumnNumber -gt 1){
+  # Remove indentation only before a token at the start of a statement line.
+  # Token offsets keep quoted text and embedded Java source byte-identical.
+  $indent=$token.Extent.StartColumnNumber-1
+  if($source.Substring($offset-$indent,$indent) -match '^[ \t]+$'){$source=$source.Remove($offset-$indent,$indent)}
+ }
 }
 if([Text.Encoding]::UTF8.GetByteCount($source) -gt 65536){throw 'SUPERVISED_REPORT_ARTIFACT_TOO_LARGE'}
 if($Check){if([IO.File]::ReadAllText($target).Replace("`r`n","`n") -cne $source.Replace("`r`n","`n")){throw 'SUPERVISED_REPORT_ARTIFACT_DRIFT'}}

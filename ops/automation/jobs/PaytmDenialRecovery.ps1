@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 
 
 function Invoke-SupervisedBoundaryProbe {
- $checks=@(
+$checks=@(
   @{name='STATUS_MISSING_TOKEN';method='Post';path='/api/v1/paytm/supervised/status';code=401},
   @{name='STATUS_WRONG_TOKEN';method='Post';path='/api/v1/paytm/supervised/status';code=401;wrongToken=$true},
   @{name='QUOTE_MISSING_TOKEN';method='Post';path='/api/v1/paytm/supervised/quote';code=401;body='{"securityId":2885}'},
@@ -16,84 +16,84 @@ function Invoke-SupervisedBoundaryProbe {
   @{name='CALLBACK_REPEAT_WITHOUT_COOKIE';method='Get';path='/paytm/callback?state=fixture&requestToken=fixture';code=400},
   @{name='BROWSER_INVALID_CODE';method='Get';path='/paytm/supervised/browser?code=fixture';code=400}
  )
- $results=@();$watch=[Diagnostics.Stopwatch]::StartNew()
+$results=@();$watch=[Diagnostics.Stopwatch]::StartNew()
  foreach($check in $checks){
-  $args=@{Uri=('http://127.0.0.1:8080'+$check.path);Method=$check.method;NoProxy=$true;TimeoutSec=8;MaximumRedirection=0;SkipHttpErrorCheck=$true;Headers=@{'X-MarketBrain-Paytm-Supervised'='supervised-paper'}}
+$args=@{Uri=('http://127.0.0.1:8080'+$check.path);Method=$check.method;NoProxy=$true;TimeoutSec=8;MaximumRedirection=0;SkipHttpErrorCheck=$true;Headers=@{'X-MarketBrain-Paytm-Supervised'='supervised-paper'}}
   if($check.wrongToken){$args.Headers['X-MarketBrain-Paper-Read-Token']='invalid-fixture'}
   if($check.body){$args.ContentType='application/json';$args.Body=$check.body}
   try {
-   $reply=Invoke-WebRequest @args
-   $actual=[int]$reply.StatusCode
-   $noStore=([string]($reply.Headers['Cache-Control'] -join ',') -match '(^|[, ])no-store($|[, ])')
-   $results+=@{name=$check.name;expectedStatus=$check.code;actualStatus=$actual;noStore=$noStore;passed=($actual -eq $check.code -and $noStore)}
+$reply=Invoke-WebRequest @args
+$actual=[int]$reply.StatusCode
+$noStore=([string]($reply.Headers['Cache-Control'] -join ',') -match '(^|[, ])no-store($|[, ])')
+$results+=@{name=$check.name;expectedStatus=$check.code;actualStatus=$actual;noStore=$noStore;passed=($actual -eq $check.code -and $noStore)}
   }catch{$results+=@{name=$check.name;expectedStatus=$check.code;actualStatus=0;noStore=$false;passed=$false}}
  }
- $passed=(@($results|Where-Object passed -NE $true).Count -eq 0)
+$passed=(@($results|Where-Object passed -NE $true).Count -eq 0)
  return @{version=1;test='SUPERVISED_APPLICATION_BOUNDARY_PROBES';passed=$passed;checks=$results;elapsedSeconds=$watch.Elapsed.TotalSeconds;ordersEnabled=$false;brokerCredentialsUsed=$false;sessionCreated=$false;status=$(if($passed){'BOUNDARY_PROBES_PASSED_CALLBACK_LIFECYCLE_PENDING'}else{'BOUNDARY_PROBES_REVIEW_REQUIRED'})}
 }
 
 
 
 function Invoke-SupervisedReviewBoundaryProbe {
- $r=@{test='DEPLOYED_REVIEW_QUOTE_BOUNDARY';passed=$false;checks=@();ordersEnabled=$false;sessionCreated=$false;failure=$null}
- $token=$null;$headers=$null
+$r=@{test='DEPLOYED_REVIEW_QUOTE_BOUNDARY';passed=$false;checks=@();ordersEnabled=$false;sessionCreated=$false;failure=$null}
+$token=$null;$headers=$null
  try{
-  $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
+$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
   if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'REVIEW_APPLICATION_NOT_UNIQUE'}
-  $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
+$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
   if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'REVIEW_TOKEN_INVALID'}
-  $headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
-  $base='http://127.0.0.1:8080/api/v1/paytm/supervised/'
-  $state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
+$headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
+$base='http://127.0.0.1:8080/api/v1/paytm/supervised/'
+$state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
   if($state.status -cne 'LOCKED' -or $state.ordersEnabled -ne $false){throw 'REVIEW_SESSION_MUST_BE_LOCKED'}
   foreach($h in @('NONE','Origin','Forwarded','X-Forwarded-For','X-Forwarded-Host','X-Forwarded-Proto')){
-   $requestHeaders=$headers.Clone()
+$requestHeaders=$headers.Clone()
    if($h -ne 'NONE'){$requestHeaders[$h]='untrusted-fixture'}
-   $reply=Invoke-WebRequest -Uri ($base+'review-quote') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -SkipHttpErrorCheck -Headers $requestHeaders -ContentType 'application/json' -Body '{"symbol":"RELIANCE","securityId":1,"fresh":true,"lastPrice":999,"reviewEligible":true,"ordersEnabled":true}'
+$reply=Invoke-WebRequest -Uri ($base+'review-quote') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -SkipHttpErrorCheck -Headers $requestHeaders -ContentType 'application/json' -Body '{"symbol":"RELIANCE","securityId":1,"fresh":true,"lastPrice":999,"reviewEligible":true,"ordersEnabled":true}'
    if($reply.Content.Length -gt 4096){throw 'REVIEW_RESPONSE_TOO_LARGE'}
-   $v=$reply.Content|ConvertFrom-Json
-   $expected=if($h -eq 'NONE'){200}else{401}
-   $expectedStatus=if($h -eq 'NONE'){'SUPERVISED_SESSION_LOCKED'}else{'UNAUTHORIZED'}
-   $ok=([int]$reply.StatusCode -eq $expected -and $v.status -ceq $expectedStatus -and [string]($reply.Headers['Cache-Control'] -join ',') -match '(^|[, ])no-store($|[, ])')
+$v=$reply.Content|ConvertFrom-Json
+$expected=if($h -eq 'NONE'){200}else{401}
+$expectedStatus=if($h -eq 'NONE'){'SUPERVISED_SESSION_LOCKED'}else{'UNAUTHORIZED'}
+$ok=([int]$reply.StatusCode -eq $expected -and $v.status -ceq $expectedStatus -and [string]($reply.Headers['Cache-Control'] -join ',') -match '(^|[, ])no-store($|[, ])')
    if($h -eq 'NONE'){$ok=$ok -and $v.reviewEligible -eq $false -and $v.ordersEnabled -eq $false}
-   $r.checks+=@{name=('REVIEW_'+$h.Replace('-','_').ToUpperInvariant());passed=[bool]$ok;expectedStatus=$expected;actualStatus=[int]$reply.StatusCode}
+$r.checks+=@{name=('REVIEW_'+$h.Replace('-','_').ToUpperInvariant());passed=[bool]$ok;expectedStatus=$expected;actualStatus=[int]$reply.StatusCode}
   }
-  $state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
-  $r.finalLocked=($state.status -ceq 'LOCKED' -and $state.ordersEnabled -eq $false)
-  $r.passed=($r.finalLocked -and @($r.checks|Where-Object passed -NE $true).Count -eq 0)
+$state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
+$r.finalLocked=($state.status -ceq 'LOCKED' -and $state.ordersEnabled -eq $false)
+$r.passed=($r.finalLocked -and @($r.checks|Where-Object passed -NE $true).Count -eq 0)
  }catch{$r.failure=if($_.Exception.Message -cmatch '^REVIEW_[A-Z_]+$'){$_.Exception.Message}else{'REVIEW_BOUNDARY_FAILED'}}
  finally{$token=$null;$headers=$null;$requestHeaders=$null}
  return $r
 }
 
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
- $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-supervised-(login|deployment)-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+$files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-supervised-(login|deployment)-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
  if($files.Count -ne 1 -or !$files[0].Name.StartsWith('paper-')){return $null}
- $file=$files[0]
+$file=$files[0]
  if($file.Length -gt 2097152 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'DELIVERY_REPORT_FILE_REJECTED'}
- $bytes=[IO.File]::ReadAllBytes($file.FullName)
+$bytes=[IO.File]::ReadAllBytes($file.FullName)
  if($bytes.Length -gt 2097152){throw 'DELIVERY_REPORT_FILE_REJECTED'}
- $v=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+$v=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
  if($file.Name.StartsWith('paper-publisher-')){return Get-PublisherCatalogProjection $v $bytes $file.Name}
  if($v.version -cne 'PAPER_DELIVERY_BUNDLE_V1' -or $v.runId -cnotmatch '^[a-f0-9]{32}$'){throw 'DELIVERY_REPORT_SCOPE_REJECTED'}
- $safe=[ordered]@{version=$v.version;runId=$v.runId;failurePresent=([bool]$v.failure)}
+$safe=[ordered]@{version=$v.version;runId=$v.runId;failurePresent=([bool]$v.failure)}
  foreach($n in @('status')){if($v.$n -cnotmatch '^[A-Z_]{1,100}$'){throw 'DELIVERY_REPORT_FIELD_REJECTED'};$safe[$n]=$v.$n}
  foreach($n in @('syntheticDatabaseWritesPerformed','applicationDatabaseAccessed','actionExecutionEnabled')){if($v.$n -isnot [bool]){throw 'DELIVERY_REPORT_FIELD_REJECTED'};$safe[$n]=$v.$n}
- $safe.elapsedSeconds=[double]$v.elapsedSeconds
+$safe.elapsedSeconds=[double]$v.elapsedSeconds
  foreach($phase in @('prepare','recover')) {
-  $safe[$phase]=$null;$p=$v.$phase;if($null -eq $p){continue}
-  $s=[ordered]@{}
+$safe[$phase]=$null;$p=$v.$phase;if($null -eq $p){continue}
+$s=[ordered]@{}
   foreach($n in @('version','status','phase','schema','httpTransport')){if([string]$p.$n -cnotmatch '^[A-Za-z0-9_-]{1,100}$'){throw 'DELIVERY_REPORT_FIELD_REJECTED'};$s[$n]=$p.$n}
   foreach($n in @('applicationDatabaseAccessed','actionExecutionEnabled','syntheticDatabaseWritesPerformed')){if($p.$n -isnot [bool]){throw 'DELIVERY_REPORT_FIELD_REJECTED'};$s[$n]=$p.$n}
   foreach($n in @('checkCount','failedCount','elapsedSeconds','providerCalls','telegramCalls','modelCalls','cashPaise','reservedCashPaise','ledgerRevision','orderCount','fillCount','decisionCount','deliveryCount','pendingCount','uncertainCount')){
    if($p.PSObject.Properties[$n]){if($p.$n -is [string] -or $p.$n -is [bool] -or $null -eq $p.$n){throw 'DELIVERY_REPORT_FIELD_REJECTED'};$s[$n]=[decimal]$p.$n}
   }
   if(@($p.checks).Count -gt 64){throw 'DELIVERY_REPORT_FIELD_REJECTED'}
-  $s.checks=@($p.checks|ForEach-Object {if($_.name -cnotmatch '^[a-z0-9_]{1,100}$' -or $_.passed -isnot [bool]){throw 'DELIVERY_REPORT_FIELD_REJECTED'};@{name=$_.name;passed=$_.passed;elapsedMillis=[double]$_.elapsedMillis}})
-  $safe[$phase]=$s
+$s.checks=@($p.checks|ForEach-Object {if($_.name -cnotmatch '^[a-z0-9_]{1,100}$' -or $_.passed -isnot [bool]){throw 'DELIVERY_REPORT_FIELD_REJECTED'};@{name=$_.name;passed=$_.passed;elapsedMillis=[double]$_.elapsedMillis}})
+$safe[$phase]=$s
  }
- $safe.cleanup=@($v.cleanup|ForEach-Object {if($_.action -cnotmatch '^[A-Z_]{1,100}$'){throw 'DELIVERY_REPORT_FIELD_REJECTED'};@{action=$_.action}})
- $safe.manifest=[ordered]@{}
+$safe.cleanup=@($v.cleanup|ForEach-Object {if($_.action -cnotmatch '^[A-Z_]{1,100}$'){throw 'DELIVERY_REPORT_FIELD_REJECTED'};@{action=$_.action}})
+$safe.manifest=[ordered]@{}
  foreach($p in $v.manifest.PSObject.Properties){if($p.Name -eq 'codeRevision'){if($p.Value -cnotmatch '^[a-f0-9]{40}$'){throw 'DELIVERY_MANIFEST_REJECTED'};$safe.manifest.codeRevision=$p.Value;continue};if($p.Name -in @('dockerExecutable','verificationImage','databaseImage')){continue};if($p.Name -cnotmatch '^(ops/windows|marketbrain-service)/[A-Za-z0-9/_.-]{1,200}$' -or $p.Value -cnotmatch '^[A-Fa-f0-9]{64}$'){throw 'DELIVERY_MANIFEST_REJECTED'};$safe.manifest[$p.Name]=$p.Value}
  return @{test='PAPER_DELIVERY_REPORT_COLLECTION';passed=$true;status='REPORT_COLLECTED_NOT_AUTOMATICALLY_ACCEPTED';sourceFile=$file.Name;sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes));report=$safe;ordersEnabled=$false}
 }
@@ -101,7 +101,7 @@ function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review')
 function Get-PublisherCatalogProjection($v,[byte[]]$bytes,[string]$name) {
  if($v.version -cnotin @('PAPER_PUBLISHER_PREFLIGHT_BUNDLE_V1','PAPER_PUBLISHER_REHEARSAL_BUNDLE_V1','PAPER_PUBLISHER_INSTALL_BUNDLE_V1','PAPER_PUBLISHER_CUSTODY_BUNDLE_V1','PAPER_PUBLISHER_CREDENTIAL_BUNDLE_V1','PAPER_PUBLISHER_ACCESS_V1') -or $v.runId -cnotmatch '^[a-f0-9]{32}$'){throw 'CATALOG_SCOPE_REJECTED'}
  function Project($value) {
-  $out=[ordered]@{}
+$out=[ordered]@{}
   foreach($hash in 'originalHash','candidateHash'){if($value.$hash -cmatch '^[A-F0-9]{64}$'){$out[$hash]=$value.$hash}}
   foreach($key in @('commitOutcome','version','status','scope','stage','failureCode','schemaName','resolvedSchema','database','roleName','functionName','tableName','kind','failureType','sqlState')) {
    if($null -ne $value.$key){if([string]$value.$key -cnotmatch '^[A-Za-z0-9_:-]{1,150}$'){throw 'CATALOG_FIELD_REJECTED'};$out[$key]=$value.$key}
@@ -113,34 +113,34 @@ function Get-PublisherCatalogProjection($v,[byte[]]$bytes,[string]$name) {
    if($null -ne $value.$key){if($value.$key -is [string] -or $value.$key -is [bool]){throw 'CATALOG_FIELD_REJECTED'};$out[$key]=[decimal]$value.$key}
   };return $out
  }
- $safe=Project $v;$safe.runId=$v.runId;$safe.failurePresent=[bool]$v.failure;$safe.revision=$v.revision
+$safe=Project $v;$safe.runId=$v.runId;$safe.failurePresent=[bool]$v.failure;$safe.revision=$v.revision
  if($null -ne $v.runtimeConfigurationMatched){if($v.runtimeConfigurationMatched -isnot [bool]){throw 'CATALOG_FIELD_REJECTED'};$safe.runtimeConfigurationMatched=$v.runtimeConfigurationMatched}
  if($null -ne $v.revision -and $v.revision -cnotmatch '^[a-f0-9]{40}$'){throw 'CATALOG_REVISION_REJECTED'}
- $safe.catalog=Project $v.catalog
+$safe.catalog=Project $v.catalog
  if(@($v.steps).Count -gt 12){throw 'CATALOG_STEP_BOUND_REJECTED'}
- $safe.steps=@($v.steps|Where-Object {$null -ne $_}|ForEach-Object {Project $_})
+$safe.steps=@($v.steps|Where-Object {$null -ne $_}|ForEach-Object {Project $_})
  foreach($key in @('session','schema','target')){$safe.catalog[$key]=Project $v.catalog.$key}
  foreach($key in @('tables','proposedRoleCollisions','writerFunctionCollisions','publicCreateSchemas','publicCallableDefiners')) {
   if(@($v.catalog.$key).Count -gt 21){throw 'CATALOG_BOUND_REJECTED'};$safe.catalog[$key]=@($v.catalog.$key|Where-Object {$null -ne $_}|ForEach-Object {Project $_})
  }
- $safe.catalog.installationBlockers=@($v.catalog.installationBlockers|Where-Object {$null -ne $_}|ForEach-Object {if($_ -cnotmatch '^[A-Za-z0-9_:]{1,150}$'){throw 'CATALOG_BLOCKER_REJECTED'};$_})
- $safe.cleanup=Project $v.cleanup;$safe.manifest=[ordered]@{}
+$safe.catalog.installationBlockers=@($v.catalog.installationBlockers|Where-Object {$null -ne $_}|ForEach-Object {if($_ -cnotmatch '^[A-Za-z0-9_:]{1,150}$'){throw 'CATALOG_BLOCKER_REJECTED'};$_})
+$safe.cleanup=Project $v.cleanup;$safe.manifest=[ordered]@{}
  foreach($p in $v.manifest.PSObject.Properties){if($p.Name -cnotmatch '^(compose\.paper-writer-preflight\.yaml|(?:ops/windows|marketbrain-service)/[A-Za-z0-9/_.-]{1,200})$' -or $p.Value -cnotmatch '^[A-Fa-f0-9]{64}$'){throw 'CATALOG_MANIFEST_REJECTED'};$safe.manifest[$p.Name]=$p.Value}
  if(@($safe.steps|Where-Object {$_.stage -eq 'configuration' -and $_.timedOut}).Count){$safe.dockerProbe=Get-PublisherDockerProbe}
  return @{test='PAPER_PUBLISHER_CATALOG_COLLECTION';passed=$true;status='REPORT_COLLECTED_NOT_AUTOMATICALLY_ACCEPTED';sourceFile=$name;sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes));report=$safe;ordersEnabled=$false}
 }
 function Get-PublisherDockerProbe {
- $rows=@();$d=@(Get-Command docker.exe -CommandType Application -ErrorAction SilentlyContinue)
+$rows=@();$d=@(Get-Command docker.exe -CommandType Application -ErrorAction SilentlyContinue)
  if(-not $d.Count){return @{available=$false;checks=@()}}
  foreach($a in @(@('compose','version','--short'),@('version','--format','{{.Server.Version}}'))) {
-  $p=[Diagnostics.Process]::new();$p.StartInfo.FileName=$d[0].Source;$p.StartInfo.UseShellExecute=$false;$p.StartInfo.CreateNoWindow=$true
-  $p.StartInfo.RedirectStandardOutput=$true;$p.StartInfo.RedirectStandardError=$true
+$p=[Diagnostics.Process]::new();$p.StartInfo.FileName=$d[0].Source;$p.StartInfo.UseShellExecute=$false;$p.StartInfo.CreateNoWindow=$true
+$p.StartInfo.RedirectStandardOutput=$true;$p.StartInfo.RedirectStandardError=$true
   foreach($s in $a){[void]$p.StartInfo.ArgumentList.Add($s)}
-  $w=[Diagnostics.Stopwatch]::StartNew()
+$w=[Diagnostics.Stopwatch]::StartNew()
   try{[void]$p.Start();$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync();$done=$p.WaitForExit(20000)
    if(-not $done){$p.Kill($true);[void]$p.WaitForExit(3000)}
-   $drained=$o.Wait(3000) -and $e.Wait(3000)
-   $rows+=@{stage=($a[0]+'-version');timedOut=(-not $done);exitCode=$(if($done){$p.ExitCode}else{-999});elapsedSeconds=$w.Elapsed.TotalSeconds;outputDrained=$drained}
+$drained=$o.Wait(3000) -and $e.Wait(3000)
+$rows+=@{stage=($a[0]+'-version');timedOut=(-not $done);exitCode=$(if($done){$p.ExitCode}else{-999});elapsedSeconds=$w.Elapsed.TotalSeconds;outputDrained=$drained}
   }catch{$rows+=@{stage=($a[0]+'-version');probeFailed=$true}}
   finally{try{if(-not $p.HasExited){$p.Kill($true)}}catch{};$p.Dispose()}
  };return @{available=$true;checks=$rows;configurationRead=$false;databaseAccessed=$false}
@@ -148,31 +148,31 @@ function Get-PublisherDockerProbe {
 
 
 function Get-SupervisedGatewayTaskObservation {
- $r=@{readOnly=$true;ordersEnabled=$false;taskChanged=$false}
+$r=@{readOnly=$true;ordersEnabled=$false;taskChanged=$false}
  try {
-  $name='MarketBrain-Gateway-Supervisor-v1'
-  $t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
-  $i=Get-ScheduledTaskInfo -TaskName $name -TaskPath '\' -ErrorAction Stop
-  $r.task=@{state=[string]$t.State;lastTaskResult=[long]$i.LastTaskResult;lastRunTime=$i.LastRunTime.ToString('o');missedRuns=[int]$i.NumberOfMissedRuns;settings=@{}}
+$name='MarketBrain-Gateway-Supervisor-v1'
+$t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+$i=Get-ScheduledTaskInfo -TaskName $name -TaskPath '\' -ErrorAction Stop
+$r.task=@{state=[string]$t.State;lastTaskResult=[long]$i.LastTaskResult;lastRunTime=$i.LastRunTime.ToString('o');missedRuns=[int]$i.NumberOfMissedRuns;settings=@{}}
   foreach($n in @('Enabled','AllowDemandStart','DisallowStartIfOnBatteries','StopIfGoingOnBatteries','RunOnlyIfIdle','RunOnlyIfNetworkAvailable','StartWhenAvailable')){$r.task.settings[$n]=[bool]$t.Settings.$n}
-  $r.task.multipleInstances=[string]$t.Settings.MultipleInstances
-  $r.task.executionTimeLimit=[string]$t.Settings.ExecutionTimeLimit
-  $r.task.idle=@{stopOnIdleEnd=[bool]$t.Settings.IdleSettings.StopOnIdleEnd;restartOnIdle=[bool]$t.Settings.IdleSettings.RestartOnIdle}
+$r.task.multipleInstances=[string]$t.Settings.MultipleInstances
+$r.task.executionTimeLimit=[string]$t.Settings.ExecutionTimeLimit
+$r.task.idle=@{stopOnIdleEnd=[bool]$t.Settings.IdleSettings.StopOnIdleEnd;restartOnIdle=[bool]$t.Settings.IdleSettings.RestartOnIdle}
  }catch{$r.taskError=$_.Exception.GetBaseException().GetType().Name}
  try {
-  $r.batteries=@(Get-CimInstance Win32_Battery -ErrorAction Stop|Select-Object -First 4|ForEach-Object {@{batteryStatus=[int]$_.BatteryStatus;estimatedChargeRemaining=[int]$_.EstimatedChargeRemaining}})
+$r.batteries=@(Get-CimInstance Win32_Battery -ErrorAction Stop|Select-Object -First 4|ForEach-Object {@{batteryStatus=[int]$_.BatteryStatus;estimatedChargeRemaining=[int]$_.EstimatedChargeRemaining}})
  }catch{$r.batteryError=$_.Exception.GetBaseException().GetType().Name}
  try {
-  $log=Get-WinEvent -ListLog 'Microsoft-Windows-TaskScheduler/Operational' -ErrorAction Stop
-  $r.eventLogEnabled=[bool]$log.IsEnabled
+$log=Get-WinEvent -ListLog 'Microsoft-Windows-TaskScheduler/Operational' -ErrorAction Stop
+$r.eventLogEnabled=[bool]$log.IsEnabled
   if($log.IsEnabled){
    
-   $filter="*[System[TimeCreated[timediff(@SystemTime) <= 86400000]]] and *[EventData[Data[@Name='TaskName']='\MarketBrain-Gateway-Supervisor-v1']]"
-   $r.events=@(Get-WinEvent -LogName $log.LogName -FilterXPath $filter -MaxEvents 24 -ErrorAction Stop|ForEach-Object {
-    $e=@{id=$_.Id;recordId=$_.RecordId;timeCreated=$_.TimeCreated.ToString('o');codes=@{}}
-    $xml=[xml]$_.ToXml()
+$filter="*[System[TimeCreated[timediff(@SystemTime) <= 86400000]]] and *[EventData[Data[@Name='TaskName']='\MarketBrain-Gateway-Supervisor-v1']]"
+$r.events=@(Get-WinEvent -LogName $log.LogName -FilterXPath $filter -MaxEvents 24 -ErrorAction Stop|ForEach-Object {
+$e=@{id=$_.Id;recordId=$_.RecordId;timeCreated=$_.TimeCreated.ToString('o');codes=@{}}
+$xml=[xml]$_.ToXml()
     foreach($d in $xml.Event.EventData.Data){if($d.Name -in @('ResultCode','ErrorCode') -and [string]$d.'#text' -match '^(0x[0-9a-fA-F]+|[0-9]+)$'){$e.codes[$d.Name]=[string]$d.'#text'}}
-    $e
+$e
    })
   }
  }catch{$r.eventError=$_.Exception.GetBaseException().GetType().Name}
@@ -181,47 +181,47 @@ function Get-SupervisedGatewayTaskObservation {
 
 
 function Invoke-SupervisedGatewayStartupProbe {
- $r=@{test='SUPERVISED_GATEWAY_STARTUP';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;started=$false;cleanupPassed=$false;samples=@();failure=$null}
- $root='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
- $work='C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1'
- $name='MarketBrain-Gateway-Supervisor-v1';$installation='ea8b91471cf048aa97a0f6b939b355c7'
+$r=@{test='SUPERVISED_GATEWAY_STARTUP';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;started=$false;cleanupPassed=$false;samples=@();failure=$null}
+$root='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
+$work='C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1'
+$name='MarketBrain-Gateway-Supervisor-v1';$installation='ea8b91471cf048aa97a0f6b939b355c7'
  function Read-StartupState([string]$Path){
-  $s=$null;$reader=$null
+$s=$null;$reader=$null
   try{$s=[IO.File]::Open($Path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));if($s.Length -gt 65536){throw 'STARTUP_STATE_TOO_LARGE'};$reader=[IO.StreamReader]::new($s);$reader.ReadToEnd()|ConvertFrom-Json}
   finally{if($reader){$reader.Dispose()};if($s){$s.Dispose()}}
  }
  function Get-StartupListeners {@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()|Where-Object Port -EQ 18889)}
  try{
-  $t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
+$t=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction Stop
   if($t.Description -cne "MarketBrain locked supervisor $installation" -or $t.State -ne 'Disabled'){throw 'STARTUP_TASK_NOT_DISABLED_OR_OWNED'}
-  $text="&([scriptblock]::Create([IO.File]::ReadAllText('$root\runner.ps1')))"
-  $expected='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text))
-  $a=@($t.Actions)
+$text="&([scriptblock]::Create([IO.File]::ReadAllText('$root\runner.ps1')))"
+$expected='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text))
+$a=@($t.Actions)
   if($a.Count -ne 1 -or $a[0].Execute -cne 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -or $a[0].Arguments -cne $expected -or $a[0].WorkingDirectory -cne $root){throw 'STARTUP_TASK_ACTION_DRIFT'}
-  $sid=$t.Principal.UserId
+$sid=$t.Principal.UserId
   if($sid -notmatch '^S-1-'){$sid=([Security.Principal.NTAccount]::new($sid)).Translate([Security.Principal.SecurityIdentifier]).Value}
   if($sid -cne 'S-1-5-21-3041730714-102984520-3202743044-1010' -or [string]$t.Principal.RunLevel -cne 'Limited' -or [string]$t.Principal.LogonType -cne 'Password'){throw 'STARTUP_PRINCIPAL_DRIFT'}
-  $collector=Get-ScheduledTask -TaskName 'MarketBrain-Health-Collector-v1' -ErrorAction SilentlyContinue
+$collector=Get-ScheduledTask -TaskName 'MarketBrain-Health-Collector-v1' -ErrorAction SilentlyContinue
   if($collector -and $collector.State -ne 'Disabled'){throw 'STARTUP_COLLECTOR_ACTIVE'}
-  $m=Read-StartupState "$root/manifest.json"
+$m=Read-StartupState "$root/manifest.json"
   if($m.installationId -cne $installation -or $m.version -ne 1 -or $m.transportVersion -ne 1){throw 'STARTUP_MANIFEST_DRIFT'}
   foreach($file in @('host.ps1','runner.ps1','native.dll','transport.ps1','gateway.ps1','transport.dll')){if((Get-FileHash -LiteralPath "$root/$file").Hash -cne $m.hashes.$file){throw 'STARTUP_SOURCE_DRIFT'}}
   if((Read-StartupState "$root/control.json").mode -cne 'LOCKED' -or (Read-StartupState "$root/transport-control.json").mode -cne 'ENABLED'){throw 'STARTUP_CONTROL_DRIFT'}
   if((Test-Path "$work/blocked.json") -or (Test-Path "$work/startup-failure.json")){throw 'STARTUP_EXISTING_FAILURE'}
   if(@(Get-StartupListeners).Count){throw 'STARTUP_EXISTING_LISTENER'}
-  $previous=(Read-StartupState "$work/status.json").instanceId
-  $r.before=Get-SupervisedGatewayTaskObservation
-  $r.started=$true
-  $null=Enable-ScheduledTask -TaskName $name -TaskPath '\'
+$previous=(Read-StartupState "$work/status.json").instanceId
+$r.before=Get-SupervisedGatewayTaskObservation
+$r.started=$true
+$null=Enable-ScheduledTask -TaskName $name -TaskPath '\'
   Start-ScheduledTask -TaskName $name -TaskPath '\'
-  $watch=[Diagnostics.Stopwatch]::StartNew();$lastSequence=$null
+$watch=[Diagnostics.Stopwatch]::StartNew();$lastSequence=$null
   do{
    Start-Sleep -Seconds 2
-   $v=Read-StartupState "$work/status.json"
-   $t=Get-ScheduledTask -TaskName $name -TaskPath '\';$i=Get-ScheduledTaskInfo -TaskName $name -TaskPath '\'
-   $phase=if([string]$v.phase -cmatch '^[A-Z_]{1,60}$'){[string]$v.phase}else{'INVALID'}
-   $fresh=($v.instanceId -cne $previous -and $v.instanceId -cmatch '^[a-f0-9]{32}$')
-   $r.samples+=@{seconds=[math]::Round($watch.Elapsed.TotalSeconds,2);newInstance=$fresh;phase=$phase;sequence=[long]$v.sequence;taskState=[string]$t.State;taskResult=[long]$i.LastTaskResult}
+$v=Read-StartupState "$work/status.json"
+$t=Get-ScheduledTask -TaskName $name -TaskPath '\';$i=Get-ScheduledTaskInfo -TaskName $name -TaskPath '\'
+$phase=if([string]$v.phase -cmatch '^[A-Z_]{1,60}$'){[string]$v.phase}else{'INVALID'}
+$fresh=($v.instanceId -cne $previous -and $v.instanceId -cmatch '^[a-f0-9]{32}$')
+$r.samples+=@{seconds=[math]::Round($watch.Elapsed.TotalSeconds,2);newInstance=$fresh;phase=$phase;sequence=[long]$v.sequence;taskState=[string]$t.State;taskResult=[long]$i.LastTaskResult}
    if($fresh -and $phase -eq 'BLOCKED'){throw 'STARTUP_WORKER_BLOCKED'}
    if($fresh -and $phase -eq 'TRANSPORT_READY' -and $v.ordersEnabled -eq $false -and $v.brokerReady -eq $false -and $t.State -eq 'Running' -and @(Get-StartupListeners).Count -gt 0){
     if($null -ne $lastSequence -and $v.sequence -gt $lastSequence){$r.passed=$true;break};$lastSequence=$v.sequence
@@ -232,10 +232,10 @@ function Invoke-SupervisedGatewayStartupProbe {
  finally{
   if($r.started){
    try{
-    $r.beforeCleanup=Get-SupervisedGatewayTaskObservation
+$r.beforeCleanup=Get-SupervisedGatewayTaskObservation
     Stop-ScheduledTask -TaskName $name -TaskPath '\'
-    $null=Disable-ScheduledTask -TaskName $name -TaskPath '\'
-    $stop=[Diagnostics.Stopwatch]::StartNew()
+$null=Disable-ScheduledTask -TaskName $name -TaskPath '\'
+$stop=[Diagnostics.Stopwatch]::StartNew()
     do{if((Get-ScheduledTask -TaskName $name -TaskPath '\').State -eq 'Disabled' -and @(Get-StartupListeners).Count -eq 0){$r.cleanupPassed=$true;break};Start-Sleep -Seconds 1}while($stop.Elapsed.TotalSeconds -lt 30)
    }catch{$r.cleanupError=$_.Exception.GetBaseException().GetType().Name}
    if(-not $r.cleanupPassed){$r.passed=$false;$r.failure='STARTUP_CLEANUP_NOT_VERIFIED'}
@@ -247,37 +247,37 @@ function Invoke-SupervisedGatewayStartupProbe {
 
 
 function Invoke-UniverseDocker([string[]]$Arguments) {
- $exe=(Get-Command docker.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
- $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
- $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+$exe=(Get-Command docker.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+$info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
+$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
  foreach($arg in (@('--host','npipe:////./pipe/docker_engine')+$Arguments)){$info.ArgumentList.Add($arg)}
- $p=[Diagnostics.Process]::new();$p.StartInfo=$info
+$p=[Diagnostics.Process]::new();$p.StartInfo=$info
  try{
-  $null=$p.Start();$stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync()
+$null=$p.Start();$stdout=$p.StandardOutput.ReadToEndAsync();$stderr=$p.StandardError.ReadToEndAsync()
   if(-not $p.WaitForExit(10000)){try{$p.Kill($true)}catch{};throw 'UNIVERSE_DOCKER_TIMEOUT'}
   if($p.ExitCode -ne 0){throw 'UNIVERSE_DOCKER_FAILED'}
-  $value=$stdout.GetAwaiter().GetResult()
+$value=$stdout.GetAwaiter().GetResult()
   if($value.Length -gt 4096){throw 'UNIVERSE_DOCKER_OUTPUT_REJECTED'}
   return $value.Trim()
  }finally{$p.Dispose()}
 }
 function Invoke-SupervisedUniverseProbe {
- $r=[ordered]@{version=1;test='SUPERVISED_SAVED_UNIVERSE_PROBE';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;failure=$null}
- $token=$null;$headers=$null
+$r=[ordered]@{version=1;test='SUPERVISED_SAVED_UNIVERSE_PROBE';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;failure=$null}
+$token=$null;$headers=$null
  try{
-  $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
+$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
   if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'UNIVERSE_APPLICATION_NOT_UNIQUE'}
-  $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
+$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
   if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'UNIVERSE_LOCAL_TOKEN_INVALID'}
-  $headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
-  $v=Invoke-RestMethod -Uri 'http://127.0.0.1:8080/api/v1/paytm/supervised/universe-match' -Method Post -NoProxy -TimeoutSec 10 -MaximumRedirection 0 -Headers $headers -ContentType 'application/json' -Body '{"symbol":"RELIANCE"}'
+$headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
+$v=Invoke-RestMethod -Uri 'http://127.0.0.1:8080/api/v1/paytm/supervised/universe-match' -Method Post -NoProxy -TimeoutSec 10 -MaximumRedirection 0 -Headers $headers -ContentType 'application/json' -Body '{"symbol":"RELIANCE"}'
   if($v.status -cnotmatch '^[A-Z_]{1,100}$' -or $v.ordersEnabled -ne $false -or $v.snapshotMatched -isnot [bool]){throw 'UNIVERSE_RESPONSE_INVALID'}
-  $safe=[ordered]@{status=[string]$v.status;snapshotMatched=$v.snapshotMatched;ordersEnabled=$false}
-  $patterns=@{symbol='^RELIANCE$';snapshotId='^[a-f0-9-]{36}$';observedOn='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';isin='^[A-Z]{2}[A-Z0-9]{9}[0-9]$';instrumentId='^[1-9][0-9]{0,18}$'}
+$safe=[ordered]@{status=[string]$v.status;snapshotMatched=$v.snapshotMatched;ordersEnabled=$false}
+$patterns=@{symbol='^RELIANCE$';snapshotId='^[a-f0-9-]{36}$';observedOn='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';isin='^[A-Z]{2}[A-Z0-9]{9}[0-9]$';instrumentId='^[1-9][0-9]{0,18}$'}
   foreach($name in $patterns.Keys){if($v.PSObject.Properties[$name]){if([string]$v.$name -cnotmatch $patterns[$name]){throw 'UNIVERSE_RESPONSE_INVALID'};$safe[$name]=$v.$name}}
   foreach($name in @('currentMembershipVerified','providerIsinVerified')){if($v.PSObject.Properties[$name]){if($v.$name -isnot [bool] -or $v.$name){throw 'UNIVERSE_RESPONSE_INVALID'};$safe[$name]=$false}}
-  $r.universeMatch=$safe
-  $r.passed=($v.status -ceq 'LOCAL_SNAPSHOT_SYMBOL_ISIN_MATCHED' -and $v.snapshotMatched -eq $true -and $v.symbol -ceq 'RELIANCE')
+$r.universeMatch=$safe
+$r.passed=($v.status -ceq 'LOCAL_SNAPSHOT_SYMBOL_ISIN_MATCHED' -and $v.snapshotMatched -eq $true -and $v.symbol -ceq 'RELIANCE')
  }catch{$r.failure=if($_.Exception.Message -cmatch '^UNIVERSE_[A-Z_]+$'){$_.Exception.Message}else{'UNIVERSE_PROBE_FAILED'}}
  finally{$token=$null;$headers=$null}
  return $r
@@ -286,70 +286,70 @@ function Invoke-SupervisedUniverseProbe {
 
 function Invoke-LifecycleHttp($Client,[string]$Path,[string]$Token,[string]$Body,[string]$Cookie) {
  if($Path -cnotmatch '^(/api/v1/paytm/supervised/(status|start|lock)|/paytm/supervised/browser\?code=[A-Za-z0-9_-]{43}|/paytm/callback\?success=false&state=[A-Za-z0-9_-]{43})$'){throw 'LIFECYCLE_PATH_REJECTED'}
- $method=if($Path.StartsWith('/api/')){[Net.Http.HttpMethod]::Post}else{[Net.Http.HttpMethod]::Get}
- $req=[Net.Http.HttpRequestMessage]::new($method,('http://127.0.0.1:8080'+$Path));$reply=$null
+$method=if($Path.StartsWith('/api/')){[Net.Http.HttpMethod]::Post}else{[Net.Http.HttpMethod]::Get}
+$req=[Net.Http.HttpRequestMessage]::new($method,('http://127.0.0.1:8080'+$Path));$reply=$null
  try{
   if($Path.StartsWith('/api/')){$req.Headers.Add('X-MarketBrain-Paper-Read-Token',$Token);$req.Headers.Add('X-MarketBrain-Paytm-Supervised','supervised-paper')}
   if($Cookie){$req.Headers.Add('Cookie',('marketbrain_paytm_supervised='+$Cookie))}
   if($Body){$req.Content=[Net.Http.StringContent]::new($Body,[Text.Encoding]::UTF8,'application/json')}
-  $reply=$Client.SendAsync($req).GetAwaiter().GetResult()
-  $content=$reply.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-  $cookies=if($reply.Headers.Contains('Set-Cookie')){@($reply.Headers.GetValues('Set-Cookie'))}else{@()}
+$reply=$Client.SendAsync($req).GetAwaiter().GetResult()
+$content=$reply.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+$cookies=if($reply.Headers.Contains('Set-Cookie')){@($reply.Headers.GetValues('Set-Cookie'))}else{@()}
   return @{code=[int]$reply.StatusCode;content=$content;cookies=$cookies;noStore=($reply.Headers.CacheControl.NoStore -eq $true)}
  }finally{if($reply){$reply.Dispose()};$req.Dispose()}
 }
 function Invoke-SupervisedLifecycleProbe {
- $r=[ordered]@{version=1;test='SUPERVISED_LOCAL_NEGATIVE_LIFECYCLE';passed=$false;checks=@();failure=$null;finalLocked=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;brokerRedirectsFollowed=$false;clockSource='SYNTHETIC_ANCHOR_FOR_LOCAL_NEGATIVES_ONLY'}
- $client=$null;$token=$null;$owned=$false;$cookie=$null;$path=$null
+$r=[ordered]@{version=1;test='SUPERVISED_LOCAL_NEGATIVE_LIFECYCLE';passed=$false;checks=@();failure=$null;finalLocked=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;brokerRedirectsFollowed=$false;clockSource='SYNTHETIC_ANCHOR_FOR_LOCAL_NEGATIVES_ONLY'}
+$client=$null;$token=$null;$owned=$false;$cookie=$null;$path=$null
  function Check-Lifecycle($reply,[int]$code,[string]$name){
-  $ok=($reply.code -eq $code -and $reply.noStore)
-  $r.checks+=@{name=$name;expectedStatus=$code;actualStatus=$reply.code;noStore=$reply.noStore;passed=$ok}
+$ok=($reply.code -eq $code -and $reply.noStore)
+$r.checks+=@{name=$name;expectedStatus=$code;actualStatus=$reply.code;noStore=$reply.noStore;passed=$ok}
   if(-not $ok){throw 'LIFECYCLE_UNEXPECTED_RESPONSE'}
  }
  function Read-LifecycleState([string]$expected,[string]$name){
-  $reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/status' $token $null $null
+$reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/status' $token $null $null
   Check-Lifecycle $reply 200 $name
-  $v=$reply.content|ConvertFrom-Json
+$v=$reply.content|ConvertFrom-Json
   if($v.status -cne $expected -or $v.ordersEnabled -ne $false -or $v.readAccessVerified -ne $false){throw 'LIFECYCLE_STATE_REJECTED'}
  }
  try{
-  $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
+$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
   if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'LIFECYCLE_APPLICATION_NOT_UNIQUE'}
-  $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
+$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
   if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'LIFECYCLE_TOKEN_INVALID'}
-  $handler=[Net.Http.HttpClientHandler]::new();$handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
-  $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(8);$client.MaxResponseContentBufferSize=8192
+$handler=[Net.Http.HttpClientHandler]::new();$handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
+$client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(8);$client.MaxResponseContentBufferSize=8192
   Read-LifecycleState 'LOCKED' 'INITIAL_LOCKED'
   
-  $body='{"apiKey":"local-negative-fixture","apiSecret":"not-a-broker-secret","vpsEpochMilliseconds":1795219200000}'
-  $owned=$true
-  $reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/start' $token $body $null
+$body='{"apiKey":"local-negative-fixture","apiSecret":"not-a-broker-secret","vpsEpochMilliseconds":1795219200000}'
+$owned=$true
+$reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/start' $token $body $null
   Check-Lifecycle $reply 200 'LOCAL_ATTEMPT_CREATED'
-  $v=$reply.content|ConvertFrom-Json
+$v=$reply.content|ConvertFrom-Json
   if($v.ordersEnabled -ne $false -or $v.browserUrl -cnotmatch '^http://127\.0\.0\.1:8080(/paytm/supervised/browser\?code=[A-Za-z0-9_-]{43})$'){throw 'LIFECYCLE_START_REJECTED'}
-  $path=$Matches[1];$state=$path.Split('=')[-1]
-  $reply=Invoke-LifecycleHttp $client $path $token $null $null
+$path=$Matches[1];$state=$path.Split('=')[-1]
+$reply=Invoke-LifecycleHttp $client $path $token $null $null
   Check-Lifecycle $reply 303 'BROWSER_LINK_CONSUMED_LOCALLY'
-  $bindings=@($reply.cookies|Where-Object {$_ -cmatch '^marketbrain_paytm_supervised=[A-Za-z0-9_-]{43};'})
+$bindings=@($reply.cookies|Where-Object {$_ -cmatch '^marketbrain_paytm_supervised=[A-Za-z0-9_-]{43};'})
   if($bindings.Count -ne 1){throw 'LIFECYCLE_COOKIE_REJECTED'}
-  $cookie=$bindings[0].Split(';')[0].Split('=')[1]
+$cookie=$bindings[0].Split(';')[0].Split('=')[1]
   Check-Lifecycle (Invoke-LifecycleHttp $client $path $token $null $null) 400 'BROWSER_LINK_REPLAY_REJECTED'
-  $callback='/paytm/callback?success=false&state='+$state
-  $wrong=if($cookie -ceq ('A'*43)){'B'*43}else{'A'*43}
+$callback='/paytm/callback?success=false&state='+$state
+$wrong=if($cookie -ceq ('A'*43)){'B'*43}else{'A'*43}
   Check-Lifecycle (Invoke-LifecycleHttp $client $callback $token $null $wrong) 400 'WRONG_COOKIE_REJECTED'
   Read-LifecycleState 'AWAITING_CALLBACK' 'WRONG_COOKIE_PRESERVES_OWNER'
   Check-Lifecycle (Invoke-LifecycleHttp $client $callback $token $null $cookie) 400 'OWNER_CANCELLATION_REJECTED'
   Read-LifecycleState 'LOCKED' 'CANCELLED_ATTEMPT_LOCKED'
   Check-Lifecycle (Invoke-LifecycleHttp $client $callback $token $null $cookie) 400 'CANCELLED_CALLBACK_REPLAY_REJECTED'
-  $reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/start' $token $body $null
+$reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/start' $token $body $null
   Check-Lifecycle $reply 200 'NEW_ATTEMPT_AFTER_CANCELLATION'
   Check-Lifecycle (Invoke-LifecycleHttp $client $path $token $null $null) 400 'OLD_BROWSER_LINK_REJECTED'
   Read-LifecycleState 'AWAITING_BROWSER' 'NEW_ATTEMPT_PRESERVED'
-  $r.passed=$true
+$r.passed=$true
  }catch{$r.failure=if($_.Exception.Message -cmatch '^LIFECYCLE_[A-Z_]+$'){$_.Exception.Message}else{'LIFECYCLE_PROBE_FAILED'}}
  finally{
   if($owned){try{
-   $reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/lock' $token $null $null
+$reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/lock' $token $null $null
    Check-Lifecycle $reply 200 'FINAL_LOCK'
    Read-LifecycleState 'LOCKED' 'FINAL_LOCK_VERIFIED';$r.finalLocked=$true
   }catch{$r.passed=$false;$r.failure='LIFECYCLE_CLEANUP_NOT_VERIFIED'}}
@@ -361,7 +361,7 @@ function Invoke-SupervisedLifecycleProbe {
 function Get-PaytmQuoteBatchAssessment {
  param([object[]]$Samples,[int]$SecurityId,[switch]$RequireFresh)
  if($Samples.Count -ne 3){throw 'SUPERVISED_QUOTE_BATCH_COUNT'}
- $fresh=0;$stale=0;$missing=0;$lastObserved=0
+$fresh=0;$stale=0;$missing=0;$lastObserved=0
  foreach($q in $Samples){
   if($q.ordersEnabled -ne $false -or $q.fresh -isnot [bool]){throw 'SUPERVISED_QUOTE_BATCH_SCOPE'}
   if($q.status -eq 'NO_QUOTE'){if($q.fresh){throw 'SUPERVISED_QUOTE_BATCH_INVALID'};$missing++;continue}
@@ -370,7 +370,7 @@ function Get-PaytmQuoteBatchAssessment {
    if($null -eq $q.$n -or $q.$n -is [string] -or $q.$n -is [bool]){throw 'SUPERVISED_QUOTE_BATCH_INVALID'}
   }
   if($q.lastPrice -le 0 -or $q.observedEpochMilliseconds -le $lastObserved -or $q.ageMilliseconds -lt 0 -or ($q.observedEpochMilliseconds-$q.tradeEpochMilliseconds) -ne $q.ageMilliseconds){throw 'SUPERVISED_QUOTE_BATCH_INVALID'}
-  $lastObserved=$q.observedEpochMilliseconds
+$lastObserved=$q.observedEpochMilliseconds
   if($q.status -eq 'FRESH_QUOTE_OBSERVED'){
    if(-not $q.fresh -or $q.ageMilliseconds -gt 15000){throw 'SUPERVISED_QUOTE_BATCH_FALSE_FRESH'};$fresh++
   }else{if($q.fresh -or $q.ageMilliseconds -le 15000){throw 'SUPERVISED_QUOTE_BATCH_FALSE_STALE'};$stale++}
@@ -383,29 +383,29 @@ function Resolve-PaytmQuoteMappingFromCsv {
  param([Parameter(Mandatory)][string]$Csv,[Parameter(Mandatory)][string]$Symbol,[Parameter(Mandatory)][string]$Sha256)
  if($Symbol -cnotmatch '^[A-Z0-9][A-Z0-9&-]{0,29}$' -or $Sha256 -cnotmatch '^[A-F0-9]{64}$'){throw 'SUPERVISED_MAPPING_INPUT_INVALID'}
  if([Text.Encoding]::UTF8.GetByteCount($Csv) -gt 4194304){throw 'SUPERVISED_MAPPING_TOO_LARGE'}
- $rows=@(ConvertFrom-Csv -InputObject $Csv -ErrorAction Stop)
+$rows=@(ConvertFrom-Csv -InputObject $Csv -ErrorAction Stop)
  if($rows.Count -eq 0 -or $rows.Count -gt 30000){throw 'SUPERVISED_MAPPING_ROWS_INVALID'}
  foreach($name in @('security_id','symbol','exchange','series','segment','instrument_type')){
   if(-not $rows[0].PSObject.Properties[$name]){throw 'SUPERVISED_MAPPING_SCHEMA_INVALID'}
  }
- $matchingRows=@($rows|Where-Object {$_.symbol -ceq $Symbol -and $_.exchange -ceq 'NSE' -and $_.series -ceq 'EQ' -and $_.segment -ceq 'E' -and $_.instrument_type -ceq 'ES'})
+$matchingRows=@($rows|Where-Object {$_.symbol -ceq $Symbol -and $_.exchange -ceq 'NSE' -and $_.series -ceq 'EQ' -and $_.segment -ceq 'E' -and $_.instrument_type -ceq 'ES'})
  if($matchingRows.Count -ne 1 -or $matchingRows[0].security_id -cnotmatch '^[1-9][0-9]{0,7}$'){throw 'SUPERVISED_MAPPING_NOT_UNIQUE'}
- $id=$matchingRows[0].security_id
+$id=$matchingRows[0].security_id
  if(@($rows|Where-Object {$_.exchange -ceq 'NSE' -and $_.security_id -ceq $id}).Count -ne 1){throw 'SUPERVISED_MAPPING_ID_CONFLICT'}
  return [ordered]@{symbol=$Symbol;securityId=[int]$id;exchange='NSE';series='EQ';segment='E';instrumentType='ES';source='PAYTM_PUBLIC_EQUITY_MASTER';sha256=$Sha256;localUniverseVerified=$false}
 }
 function Get-PaytmQuoteMapping {
  param([Parameter(Mandatory)][string]$Symbol)
  
- $handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false
- $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(25);$client.MaxResponseContentBufferSize=4194304
- $response=$null
+$handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false
+$client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(25);$client.MaxResponseContentBufferSize=4194304
+$response=$null
  try {
-  $response=$client.GetAsync('https://developer.paytmmoney.com/data/v1/scrips/equity_security_master.csv').GetAwaiter().GetResult()
+$response=$client.GetAsync('https://developer.paytmmoney.com/data/v1/scrips/equity_security_master.csv').GetAwaiter().GetResult()
   if([int]$response.StatusCode -ne 200){throw 'SUPERVISED_MAPPING_DOWNLOAD_FAILED'}
-  $bytes=$response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
-  $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
-  $csv=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF)
+$bytes=$response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+$hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+$csv=[Text.UTF8Encoding]::new($false,$true).GetString($bytes).TrimStart([char]0xFEFF)
   Resolve-PaytmQuoteMappingFromCsv -Csv $csv -Symbol $Symbol -Sha256 $hash
  } catch {
   if($_.Exception.Message -cmatch '^SUPERVISED_MAPPING_[A-Z_]+$'){throw}
@@ -415,16 +415,16 @@ function Get-PaytmQuoteMapping {
 
 
 function Invoke-SupervisedIdentityProbe {
- $r=[ordered]@{test='PROVIDER_AND_SAVED_UNIVERSE_IDENTITY';passed=$false;ordersEnabled=$false;currentMembershipVerified=$false;providerIsinVerified=$false;failure=$null}
+$r=[ordered]@{test='PROVIDER_AND_SAVED_UNIVERSE_IDENTITY';passed=$false;ordersEnabled=$false;currentMembershipVerified=$false;providerIsinVerified=$false;failure=$null}
  try{
-  $m=Get-PaytmQuoteMapping -Symbol RELIANCE
-  $u=Invoke-SupervisedUniverseProbe
+$m=Get-PaytmQuoteMapping -Symbol RELIANCE
+$u=Invoke-SupervisedUniverseProbe
   if(-not $u.passed -or $u.universeMatch.symbol -cne $m.symbol -or $m.exchange -cne 'NSE' -or $m.series -cne 'EQ' -or $m.instrumentType -cne 'ES'){throw 'IDENTITY_CORROBORATION_FAILED'}
   
   if($m.symbol -cne 'RELIANCE' -or [string]$m.securityId -cnotmatch '^[1-9][0-9]{0,7}$' -or $m.sha256 -cnotmatch '^[A-F0-9]{64}$'){throw 'IDENTITY_MAPPING_REJECTED'}
-  $r.mapping=@{symbol=$m.symbol;securityId=[int]$m.securityId;exchange='NSE';series='EQ';sha256=$m.sha256;source='PAYTM_PUBLIC_EQUITY_MASTER'}
-  $r.savedUniverse=$u.universeMatch
-  $r.passed=$true;$r.status='SYMBOL_CORROBORATED_FULL_IDENTITY_PENDING'
+$r.mapping=@{symbol=$m.symbol;securityId=[int]$m.securityId;exchange='NSE';series='EQ';sha256=$m.sha256;source='PAYTM_PUBLIC_EQUITY_MASTER'}
+$r.savedUniverse=$u.universeMatch
+$r.passed=$true;$r.status='SYMBOL_CORROBORATED_FULL_IDENTITY_PENDING'
  }catch{$r.status='REVIEW_REQUIRED';$r.failure='IDENTITY_PROBE_FAILED'}
  return $r
 }
@@ -562,63 +562,63 @@ public final class DeployedQuoteQualityProbe {
 
 '@
 function Invoke-SupervisedDeployedQualityProbe {
- $r=@{test='COPIED_DEPLOYED_QUOTE_QUALITY';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;applicationChanged=$false;failure=$null;cleanupPassed=$false}
- $dir=$null;$watch=[Diagnostics.Stopwatch]::StartNew()
+$r=@{test='COPIED_DEPLOYED_QUOTE_QUALITY';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;applicationChanged=$false;failure=$null;cleanupPassed=$false}
+$dir=$null;$watch=[Diagnostics.Stopwatch]::StartNew()
  function Invoke-QualityNative([string]$Exe,[string[]]$Arguments,[int]$Seconds=60){
-  $p=[Diagnostics.Process]::new();$p.StartInfo=[Diagnostics.ProcessStartInfo]::new();$p.StartInfo.FileName=$Exe
-  $p.StartInfo.UseShellExecute=$false;$p.StartInfo.CreateNoWindow=$true;$p.StartInfo.RedirectStandardOutput=$true;$p.StartInfo.RedirectStandardError=$true
+$p=[Diagnostics.Process]::new();$p.StartInfo=[Diagnostics.ProcessStartInfo]::new();$p.StartInfo.FileName=$Exe
+$p.StartInfo.UseShellExecute=$false;$p.StartInfo.CreateNoWindow=$true;$p.StartInfo.RedirectStandardOutput=$true;$p.StartInfo.RedirectStandardError=$true
   foreach($a in $Arguments){$p.StartInfo.ArgumentList.Add($a)}
   try{
-   $null=$p.Start();$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync()
+$null=$p.Start();$o=$p.StandardOutput.ReadToEndAsync();$e=$p.StandardError.ReadToEndAsync()
    if(-not $p.WaitForExit($Seconds*1000)){try{$p.Kill($true)}catch{};throw 'QUALITY_NATIVE_TIMEOUT'}
    if($p.ExitCode -ne 0){$r.nativeExitCode=$p.ExitCode;throw 'QUALITY_NATIVE_FAILED'}
-   $text=$o.GetAwaiter().GetResult();$null=$e.GetAwaiter().GetResult()
+$text=$o.GetAwaiter().GetResult();$null=$e.GetAwaiter().GetResult()
    if($text.Length -gt 16384){throw 'QUALITY_OUTPUT_TOO_LARGE'}
    return $text.Trim()
   }finally{$p.Dispose()}
  }
  try{
-  $r.stage='RESOLVE_TOOLS'
-  $docker=(Get-Command docker.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
-  $javac=(Get-Command javac.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
-  $java=Join-Path (Split-Path $javac -Parent) 'java.exe'
+$r.stage='RESOLVE_TOOLS'
+$docker=(Get-Command docker.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+$javac=(Get-Command javac.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
+$java=Join-Path (Split-Path $javac -Parent) 'java.exe'
   if(-not (Test-Path -LiteralPath $java)){throw 'QUALITY_JAVA_MISSING'}
-  $id=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running') 15
+$id=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running') 15
   if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'QUALITY_APPLICATION_NOT_UNIQUE'}
-  $r.stage='COPY_DEPLOYED_ARTIFACT'
-  $hash=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','exec',$id,'sha256sum','/app/app.jar') 15
+$r.stage='COPY_DEPLOYED_ARTIFACT'
+$hash=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','exec',$id,'sha256sum','/app/app.jar') 15
   if($hash -cnotmatch '^([a-f0-9]{64})\s+/app/app.jar$'){throw 'QUALITY_ARTIFACT_HASH_INVALID'}
-  $r.artifactSha256=$Matches[1]
-  $parent=Join-Path $env:LOCALAPPDATA 'MarketBrainAutomation'
-  $dir=Join-Path $parent ('quote-quality-'+[guid]::NewGuid().ToString('N'))
-  $null=New-Item -ItemType Directory -Path $dir -ErrorAction Stop
-  $artifact=Join-Path $dir 'application.jar'
-  $null=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','cp',($id+':/app/app.jar'),$artifact)
+$r.artifactSha256=$Matches[1]
+$parent=Join-Path $env:LOCALAPPDATA 'MarketBrainAutomation'
+$dir=Join-Path $parent ('quote-quality-'+[guid]::NewGuid().ToString('N'))
+$null=New-Item -ItemType Directory -Path $dir -ErrorAction Stop
+$artifact=Join-Path $dir 'application.jar'
+$null=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','cp',($id+':/app/app.jar'),$artifact)
   if((Get-FileHash -LiteralPath $artifact).Hash.ToLowerInvariant() -cne $r.artifactSha256){throw 'QUALITY_COPY_HASH_MISMATCH'}
-  $r.stage='COMPILE_ISOLATED_PROBE'
-  $source=Join-Path $dir 'DeployedQuoteQualityProbe.java'
+$r.stage='COMPILE_ISOLATED_PROBE'
+$source=Join-Path $dir 'DeployedQuoteQualityProbe.java'
   [IO.File]::WriteAllText($source,$script:deployedQualitySource,[Text.UTF8Encoding]::new($false))
-  $null=Invoke-QualityNative $javac @('-J-Xmx128m','--release','21','-encoding','UTF-8','-d',$dir,$source)
-  $r.stage='EXECUTE_SYNTHETIC_CASES'
-  $v=(Invoke-QualityNative $java @('-Xmx128m','-cp',$dir,'DeployedQuoteQualityProbe',$artifact) 30)|ConvertFrom-Json
+$null=Invoke-QualityNative $javac @('-J-Xmx128m','--release','21','-encoding','UTF-8','-d',$dir,$source)
+$r.stage='EXECUTE_SYNTHETIC_CASES'
+$v=(Invoke-QualityNative $java @('-Xmx128m','-cp',$dir,'DeployedQuoteQualityProbe',$artifact) 30)|ConvertFrom-Json
   if($v.passed -ne $true -or $v.ordersEnabled -ne $false -or $v.networkCalls -ne 0 -or $v.simulatedHttpCalls -ne 25 -or @($v.checks).Count -ne 25 -or $v.assessorSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'QUALITY_RESULTS_REJECTED'}
-  $r.scope='COPIED_DEPLOYED_CLIENT_ASSESSOR_SIMULATED_HTTP_NATIVE_JVM';$r.assessorSha256=$v.assessorSha256
-  $r.checks=@($v.checks|ForEach-Object {
+$r.scope='COPIED_DEPLOYED_CLIENT_ASSESSOR_SIMULATED_HTTP_NATIVE_JVM';$r.assessorSha256=$v.assessorSha256
+$r.checks=@($v.checks|ForEach-Object {
    if($_.name -cnotmatch '^[A-Za-z0-9]{1,40}$' -or $_.expected -cnotmatch '^[A-Z_]{1,60}$' -or $_.actual -cnotmatch '^[A-Z_]{1,60}$' -or $_.passed -ne $true){throw 'QUALITY_CASE_REJECTED'}
    @{name=$_.name;expected=$_.expected;actual=$_.actual;passed=$true}
   })
-  $r.stage='VERIFY_UNCHANGED'
-  $after=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','exec',$id,'sha256sum','/app/app.jar') 15
+$r.stage='VERIFY_UNCHANGED'
+$after=Invoke-QualityNative $docker @('--host','npipe:////./pipe/docker_engine','exec',$id,'sha256sum','/app/app.jar') 15
   if($after -cne $hash){throw 'QUALITY_ARTIFACT_CHANGED'}
-  $r.passed=$true;$r.stage='COMPLETE'
+$r.passed=$true;$r.stage='COMPLETE'
  }catch{$r.failure=if($_.Exception.Message -cmatch '^QUALITY_[A-Z_]+$'){$_.Exception.Message}else{'QUALITY_PROBE_FAILED'};$r.errorType=$_.Exception.GetBaseException().GetType().Name}
  finally{
   if($dir){try{
-   $full=[IO.Path]::GetFullPath($dir);$allowed=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'MarketBrainAutomation'))+[IO.Path]::DirectorySeparatorChar
+$full=[IO.Path]::GetFullPath($dir);$allowed=[IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'MarketBrainAutomation'))+[IO.Path]::DirectorySeparatorChar
    if(-not $full.StartsWith($allowed,[StringComparison]::OrdinalIgnoreCase) -or (Split-Path $full -Leaf) -cnotmatch '^quote-quality-[a-f0-9]{32}$'){throw 'QUALITY_CLEANUP_PATH'}
    Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop;$r.cleanupPassed=$true
   }catch{$r.passed=$false;$r.cleanupFailure='QUALITY_TEMP_CLEANUP_FAILED'}}
-  $r.elapsedSeconds=$watch.Elapsed.TotalSeconds
+$r.elapsedSeconds=$watch.Elapsed.TotalSeconds
  }
  return $r
 }
@@ -636,9 +636,9 @@ if((Get-PaytmQuoteBatchAssessment $s 2885 -RequireFresh).passed){throw 'STALE_AC
 $s=@(1..3|ForEach-Object {@{status='NO_QUOTE';fresh=$false;ordersEnabled=$false}})
 if((Get-PaytmQuoteBatchAssessment $s 2885 -RequireFresh).missingCount -ne 3){throw 'MISSING_FIXTURE_FAILED'}
 foreach($case in @('identity','age','price','duplicate','falseFresh')){
- $s=Samples
+$s=Samples
  switch($case){identity{$s[0].securityId=1};age{$s[0].ageMilliseconds=1};price{$s[0].lastPrice=0};duplicate{$s[1]=$s[0]};falseFresh{$s[0].ageMilliseconds=20000;$s[0].tradeEpochMilliseconds=$s[0].observedEpochMilliseconds-20000}}
- $failed=$false;try{$null=Get-PaytmQuoteBatchAssessment $s 2885 -RequireFresh}catch{$failed=$true}
+$failed=$false;try{$null=Get-PaytmQuoteBatchAssessment $s 2885 -RequireFresh}catch{$failed=$true}
  if(-not $failed){throw "NEGATIVE_NOT_CAUGHT_$case"}
 }
 
@@ -646,44 +646,44 @@ foreach($case in @('identity','age','price','duplicate','falseFresh')){
 }catch{return @{test='POWERSHELL_QUOTE_VALIDATOR_SYNTHETIC_FIXTURES';passed=$false;fixtureCount=8;failure='QUOTE_FIXTURE_FAILED';brokerCalls=0;ordersEnabled=$false}}
 }
 if($Mode -eq 'FailureFixture'){
- $boundary=Invoke-SupervisedBoundaryProbe
- $quality=Invoke-SupervisedQuoteFixtures
- $identity=Invoke-SupervisedIdentityProbe
- $review=Invoke-SupervisedReviewBoundaryProbe
- $deployed=Invoke-SupervisedDeployedQualityProbe
- $batch=@{test='BOUNDARY_QUOTE_VALIDATION_AND_IDENTITY';passed=($boundary.passed -and $quality.passed -and $identity.passed -and $review.passed -and $deployed.passed);boundary=$boundary;quoteFixtures=$quality;identity=$identity;reviewBoundary=$review;deployedQuality=$deployed;ordersEnabled=$false}
+$boundary=Invoke-SupervisedBoundaryProbe
+$quality=Invoke-SupervisedQuoteFixtures
+$identity=Invoke-SupervisedIdentityProbe
+$review=Invoke-SupervisedReviewBoundaryProbe
+$deployed=Invoke-SupervisedDeployedQualityProbe
+$batch=@{test='BOUNDARY_QUOTE_VALIDATION_AND_IDENTITY';passed=($boundary.passed -and $quality.passed -and $identity.passed -and $review.passed -and $deployed.passed);boundary=$boundary;quoteFixtures=$quality;identity=$identity;reviewBoundary=$review;deployedQuality=$deployed;ordersEnabled=$false}
  [IO.File]::WriteAllText($ResultPath,($batch|ConvertTo-Json -Depth 8))
  if(-not $batch.passed){exit 1}
  exit 0
 }
 if($Mode -eq 'Apply'){
- $universe=Invoke-SupervisedUniverseProbe
+$universe=Invoke-SupervisedUniverseProbe
  [IO.File]::WriteAllText($ResultPath,($universe|ConvertTo-Json -Depth 6))
  if(-not $universe.passed){exit 1}
- $lifecycle=Invoke-SupervisedLifecycleProbe
- $batch=@{test='SUPERVISED_UNIVERSE_AND_LIFECYCLE';passed=$lifecycle.passed;ordersEnabled=$false;universe=$universe;lifecycle=$lifecycle}
+$lifecycle=Invoke-SupervisedLifecycleProbe
+$batch=@{test='SUPERVISED_UNIVERSE_AND_LIFECYCLE';passed=$lifecycle.passed;ordersEnabled=$false;universe=$universe;lifecycle=$lifecycle}
  if($lifecycle.passed -and $lifecycle.finalLocked){$batch.gatewayStartup=Invoke-SupervisedGatewayStartupProbe;$batch.passed=$batch.gatewayStartup.passed}
  [IO.File]::WriteAllText($ResultPath,($batch|ConvertTo-Json -Depth 8))
  if(-not $lifecycle.passed){exit 1}
  exit 0
 }
 if($Mode -eq 'Observe'){
- $delivery=Get-PaperDeliveryReport
+$delivery=Get-PaperDeliveryReport
  if($null -ne $delivery){
   if($delivery.sha256 -ceq 'E8157FA870063AB3B61C44C4F1BA2A9828A131E6D3EF167089D6E6C81191CD6C'){
-   $ids=@(docker.exe ps -q --filter 'label=com.docker.compose.service=marketbrain-service')
+$ids=@(docker.exe ps -q --filter 'label=com.docker.compose.service=marketbrain-service')
    if($LASTEXITCODE -ne 0 -or $ids.Count -ne 1 -or $ids[0] -cnotmatch '^[a-f0-9]{12}$'){throw 'PUBLISHER_CONTAINER_AMBIGUOUS'}
-   $checks=@{}
+$checks=@{}
    foreach($pair in @('EXECUTION_MODE=PAPER','PAPER_REVIEW_ENABLED=true','PAPER_REVIEW_QUOTE_PROVIDER=PAYTM','PAPER_PUBLISHER_ENABLED=true')){
-    $key,$value=$pair.Split('=')
-    $current=docker.exe exec $ids[0] printenv "MARKETBRAIN_$key"
+$key,$value=$pair.Split('=')
+$current=docker.exe exec $ids[0] printenv "MARKETBRAIN_$key"
     if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_ENV_OBSERVATION_FAILED'}
-    $checks[$key]=($LASTEXITCODE -eq 0 -and $current -ceq $value)
+$checks[$key]=($LASTEXITCODE -eq 0 -and $current -ceq $value)
    }
    docker.exe exec $ids[0] test -S /run/marketbrain-publisher/control.sock
    if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_SOCKET_OBSERVATION_FAILED'}
-   $checks.socketPresent=$LASTEXITCODE -eq 0
-   $delivery.runtimeChecks=$checks
+$checks.socketPresent=$LASTEXITCODE -eq 0
+$delivery.runtimeChecks=$checks
   }
   [IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0
  }
@@ -692,96 +692,96 @@ if($Mode -eq 'Observe'){
 $result=[ordered]@{version=1;test='SUPERVISED_LOGIN_REPORT_COLLECTION';passed=$false;ordersEnabled=$false;failure=$null}
 try{
  if($Mode -ne 'Observe'){throw 'REPORT_OBSERVE_ONLY'}
- $files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
+$files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
  if($files.Count -ne 1){throw 'SUPERVISED_REPORT_NOT_CREATED_YET'}
- $file=$files[0]
+$file=$files[0]
  if($file.Length -gt 16384 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'REPORT_FILE_REJECTED'}
- $stream=$null;$reader=$null
+$stream=$null;$reader=$null
  try{
-  $stream=[IO.File]::Open($file.FullName,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+$stream=[IO.File]::Open($file.FullName,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
   if($stream.Length -gt 16384){throw 'REPORT_FILE_REJECTED'}
-  $reader=[IO.StreamReader]::new($stream)
-  $v=$reader.ReadToEnd()|ConvertFrom-Json
+$reader=[IO.StreamReader]::new($stream)
+$v=$reader.ReadToEnd()|ConvertFrom-Json
  }finally{if($reader){$reader.Dispose()};if($stream){$stream.Dispose()}}
  if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or $v.ordersEnabled -ne $false){throw 'REPORT_SCOPE_REJECTED'}
- $safe=[ordered]@{runId=$v.runId;ordersEnabled=$false}
+$safe=[ordered]@{runId=$v.runId;ordersEnabled=$false}
  foreach($name in @('status','stage','failure','providerFailure','clockSource','applicationState')){
-  $text=[string]$v.$name
+$text=[string]$v.$name
   if($text -and $text -cnotmatch '^[A-Z0-9_]{1,100}$'){throw 'REPORT_FIELD_REJECTED'}
-  $safe[$name]=$text
+$safe[$name]=$text
  }
  foreach($name in @('readAccessVerified','quotesTested','windowsClockGate','vpsAccuracyAssumed')){
   if($v.$name -isnot [bool]){throw 'REPORT_FIELD_REJECTED'};$safe[$name]=$v.$name
  }
- $safe.cleanup=@($v.cleanup|ForEach-Object {if($_ -cnotmatch '^[A-Z_]{1,80}$'){throw 'REPORT_FIELD_REJECTED'};$_})
- $safe.elapsedSeconds=[double]$v.elapsedSeconds
+$safe.cleanup=@($v.cleanup|ForEach-Object {if($_ -cnotmatch '^[A-Z_]{1,80}$'){throw 'REPORT_FIELD_REJECTED'};$_})
+$safe.elapsedSeconds=[double]$v.elapsedSeconds
  if($v.PSObject.Properties['gatewayStartup']){
-  $g=$v.gatewayStartup
+$g=$v.gatewayStartup
   if($g.ready -isnot [bool] -or @($g.samples).Count -gt 20){throw 'REPORT_GATEWAY_REJECTED'}
-  $safe.gatewayStartup=@{ready=$g.ready;samples=@($g.samples|ForEach-Object {
+$safe.gatewayStartup=@{ready=$g.ready;samples=@($g.samples|ForEach-Object {
    if($_.phase -cnotmatch '^[A-Z_]{1,60}$' -or $_.taskState -cnotin @('Unknown','Disabled','Queued','Ready','Running') -or $_.newInstance -isnot [bool]){throw 'REPORT_GATEWAY_REJECTED'}
    @{seconds=[double]$_.seconds;newInstance=$_.newInstance;phase=[string]$_.phase;sequence=[long]$_.sequence;taskState=[string]$_.taskState;taskResult=[long]$_.taskResult}
   })}
  }
  if($v.PSObject.Properties['identityBinding']){
-  $b=$v.identityBinding
+$b=$v.identityBinding
   if($b.status -cnotmatch '^[A-Z0-9_]{1,100}$' -or $b.reviewEligible -isnot [bool] -or $b.ordersEnabled -ne $false){throw 'REPORT_IDENTITY_REJECTED'}
-  $safe.identityBinding=@{status=$b.status;reviewEligible=$b.reviewEligible;ordersEnabled=$false}
+$safe.identityBinding=@{status=$b.status;reviewEligible=$b.reviewEligible;ordersEnabled=$false}
   if($b.PSObject.Properties['identity']){
-   $x=$b.identity;$safe.identityBinding.identity=@{}
-   $patterns=@{symbol='^[A-Z0-9][A-Z0-9&-]{0,29}$';securityId='^[1-9][0-9]{0,7}$';instrumentId='^[1-9][0-9]{0,18}$';isin='^[A-Z]{2}[A-Z0-9]{9}[0-9]$';snapshotId='^[a-f0-9-]{36}$';snapshotDate='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';providerSha256='^[A-F0-9]{64}$';constituentSha256='^[A-F0-9]{64}$';basis='^UNIQUE_NSE_EQ_SYMBOL_BRIDGE$';membershipScope='^LATEST_PUBLISHED_FILE$'}
+$x=$b.identity;$safe.identityBinding.identity=@{}
+$patterns=@{symbol='^[A-Z0-9][A-Z0-9&-]{0,29}$';securityId='^[1-9][0-9]{0,7}$';instrumentId='^[1-9][0-9]{0,18}$';isin='^[A-Z]{2}[A-Z0-9]{9}[0-9]$';snapshotId='^[a-f0-9-]{36}$';snapshotDate='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';providerSha256='^[A-F0-9]{64}$';constituentSha256='^[A-F0-9]{64}$';basis='^UNIQUE_NSE_EQ_SYMBOL_BRIDGE$';membershipScope='^LATEST_PUBLISHED_FILE$'}
    foreach($n in $patterns.Keys){if([string]$x.$n -cnotmatch $patterns[$n]){throw 'REPORT_IDENTITY_REJECTED'};$safe.identityBinding.identity[$n]=$x.$n}
    if($x.providerIsinVerified -ne $false){throw 'REPORT_IDENTITY_REJECTED'};$safe.identityBinding.identity.providerIsinVerified=$false
   }
  }
  if($v.PSObject.Properties['quoteBatch']){
-  $x=$v.quoteBatch
+$x=$v.quoteBatch
   if($x.status -notin @('THREE_FRESH_MAPPED_QUOTES','FRESHNESS_PENDING') -or $x.passed -isnot [bool] -or $x.strictFreshRequired -isnot [bool] -or $x.ordersEnabled -ne $false -or $x.sampleCount -ne 3){throw 'REPORT_BATCH_REJECTED'}
   foreach($n in @('freshCount','staleCount','missingCount')){if([string]$x.$n -cnotmatch '^[0-3]$'){throw 'REPORT_BATCH_REJECTED'}}
   if(($x.freshCount+$x.staleCount+$x.missingCount) -ne 3 -or [string]$x.securityId -cnotmatch '^[1-9][0-9]{0,7}$'){throw 'REPORT_BATCH_REJECTED'}
-  $safe.quoteBatch=@{status=$x.status;passed=$x.passed;strictFreshRequired=$x.strictFreshRequired;sampleCount=3;freshCount=[int]$x.freshCount;staleCount=[int]$x.staleCount;missingCount=[int]$x.missingCount;securityId=[int]$x.securityId;ordersEnabled=$false}
+$safe.quoteBatch=@{status=$x.status;passed=$x.passed;strictFreshRequired=$x.strictFreshRequired;sampleCount=3;freshCount=[int]$x.freshCount;staleCount=[int]$x.staleCount;missingCount=[int]$x.missingCount;securityId=[int]$x.securityId;ordersEnabled=$false}
  }
  if($v.PSObject.Properties['transportFailure']){
-  $x=$v.transportFailure
+$x=$v.transportFailure
   if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw 'REPORT_TRANSPORT_REJECTED'}
-  $safe.transportFailure=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
+$safe.transportFailure=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
   foreach($n in @('passed','gatewayStopped','transportRejected','sessionLocked','subsequentQuoteRejected')){if($x.$n -isnot [bool]){throw 'REPORT_TRANSPORT_REJECTED'};$safe.transportFailure[$n]=$x.$n}
  }
  if($v.PSObject.Properties['callbackReplay']){
-  $x=$v.callbackReplay
+$x=$v.callbackReplay
   if($x.requested -isnot [bool] -or $x.verified -isnot [bool] -or $x.exchangeAttempts -ne 1){throw 'REPORT_REPLAY_REJECTED'}
-  $safe.callbackReplay=@{requested=$x.requested;verified=$x.verified;exchangeAttempts=1}
+$safe.callbackReplay=@{requested=$x.requested;verified=$x.verified;exchangeAttempts=1}
  }
  if($v.PSObject.Properties['sessionRestart']){
-  $x=$v.sessionRestart
+$x=$v.sessionRestart
   if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw 'REPORT_RESTART_REJECTED'}
-  $safe.sessionRestart=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
+$safe.sessionRestart=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
   foreach($n in @('passed','authenticatedBeforeRestart','restartAttempted','sameContainer','startChanged','lockedAfterRestart','quoteRejected')){if($x.$n -isnot [bool]){throw 'REPORT_RESTART_REJECTED'};$safe.sessionRestart[$n]=$x.$n}
  }
  if($v.PSObject.Properties['sessionExpiry']){
-  $x=$v.sessionExpiry
+$x=$v.sessionExpiry
   if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw 'REPORT_EXPIRY_REJECTED'}
-  $safe.sessionExpiry=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
+$safe.sessionExpiry=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
   foreach($n in @('passed','quoteLimitRejected','authenticatedBeforeWait','expiryObserved','postExpiryQuoteRejected')){if($x.$n -isnot [bool]){throw 'REPORT_EXPIRY_REJECTED'};$safe.sessionExpiry[$n]=$x.$n}
   if($safe.sessionExpiry.elapsedSeconds -lt 0 -or $safe.sessionExpiry.elapsedSeconds -gt 1800){throw 'REPORT_EXPIRY_REJECTED'}
  }
  if($v.PSObject.Properties['universeMatch']){
-  $u=$v.universeMatch
+$u=$v.universeMatch
   if($u.status -cnotmatch '^[A-Z_]{1,100}$' -or $u.ordersEnabled -ne $false -or $u.snapshotMatched -isnot [bool]){throw 'REPORT_UNIVERSE_REJECTED'}
-  $safe.universeMatch=[ordered]@{status=[string]$u.status;snapshotMatched=$u.snapshotMatched;ordersEnabled=$false}
-  $patterns=@{symbol='^[A-Z0-9][A-Z0-9&-]{0,29}$';snapshotId='^[a-f0-9-]{36}$';observedOn='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';isin='^[A-Z]{2}[A-Z0-9]{9}[0-9]$';instrumentId='^[1-9][0-9]{0,18}$'}
+$safe.universeMatch=[ordered]@{status=[string]$u.status;snapshotMatched=$u.snapshotMatched;ordersEnabled=$false}
+$patterns=@{symbol='^[A-Z0-9][A-Z0-9&-]{0,29}$';snapshotId='^[a-f0-9-]{36}$';observedOn='^[0-9]{4}-[0-9]{2}-[0-9]{2}$';isin='^[A-Z]{2}[A-Z0-9]{9}[0-9]$';instrumentId='^[1-9][0-9]{0,18}$'}
   foreach($n in $patterns.Keys){if($u.PSObject.Properties[$n]){if([string]$u.$n -cnotmatch $patterns[$n]){throw 'REPORT_UNIVERSE_REJECTED'};$safe.universeMatch[$n]=$u.$n}}
   foreach($n in @('currentMembershipVerified','providerIsinVerified')){if($u.PSObject.Properties[$n]){if($u.$n -isnot [bool] -or $u.$n){throw 'REPORT_UNIVERSE_REJECTED'};$safe.universeMatch[$n]=$false}}
  }
  if($v.PSObject.Properties['quoteMapping']){
-  $m=$v.quoteMapping
+$m=$v.quoteMapping
   if($m.symbol -cnotmatch '^[A-Z0-9][A-Z0-9&-]{0,29}$' -or [string]$m.securityId -cnotmatch '^[1-9][0-9]{0,7}$' -or $m.sha256 -cnotmatch '^[A-F0-9]{64}$' -or $m.exchange -cne 'NSE' -or $m.series -cne 'EQ' -or $m.segment -cne 'E' -or $m.instrumentType -cne 'ES' -or $m.source -cne 'PAYTM_PUBLIC_EQUITY_MASTER' -or $m.localUniverseVerified -ne $false){throw 'REPORT_MAPPING_REJECTED'}
-  $safe.quoteMapping=@{symbol=[string]$m.symbol;securityId=[int]$m.securityId;exchange='NSE';series='EQ';segment='E';instrumentType='ES';source='PAYTM_PUBLIC_EQUITY_MASTER';sha256=[string]$m.sha256;localUniverseVerified=$false}
+$safe.quoteMapping=@{symbol=[string]$m.symbol;securityId=[int]$m.securityId;exchange='NSE';series='EQ';segment='E';instrumentType='ES';source='PAYTM_PUBLIC_EQUITY_MASTER';sha256=[string]$m.sha256;localUniverseVerified=$false}
  }
  if($v.PSObject.Properties['quoteSamples']){
   if(@($v.quoteSamples).Count -gt 3){throw 'REPORT_FIELD_REJECTED'}
-  $safe.quoteSamples=@($v.quoteSamples|ForEach-Object {
-   $q=$_;$s=[ordered]@{}
+$safe.quoteSamples=@($v.quoteSamples|ForEach-Object {
+$q=$_;$s=[ordered]@{}
    foreach($n in @('status','exchange','scripType','timestampEpoch')){
     if($q.PSObject.Properties[$n]){if([string]$q.$n -cnotmatch '^[A-Z0-9_]{1,100}$'){throw 'REPORT_FIELD_REJECTED'};$s[$n]=[string]$q.$n}
    }
@@ -790,23 +790,36 @@ try{
    }
    foreach($n in @('fresh','mappingVerified','ordersEnabled')){if($q.$n -isnot [bool]){throw 'REPORT_FIELD_REJECTED'};$s[$n]=$q.$n}
    if($q.ordersEnabled -ne $false -or $q.mappingVerified -ne $false){throw 'REPORT_SCOPE_REJECTED'}
-   $s
+$s
   })
  }
  if($v.PSObject.Properties['failureLine']){$safe.failureLine=[int]$v.failureLine}
  if($v.PSObject.Properties['deploymentAttempted']){$safe.deploymentAttempted=($v.deploymentAttempted -eq $true)}
  if($v.PSObject.Properties['commands']){
-  $safe.commands=@($v.commands|ForEach-Object {
+$safe.commands=@($v.commands|ForEach-Object {
    if($_.stage -cnotmatch '^[A-Z_]{1,60}$'){throw 'REPORT_FIELD_REJECTED'}
    @{stage=$_.stage;exitCode=[int]$_.exitCode;elapsedSeconds=[double]$_.elapsedSeconds}
   })
  }
- $result.report=$safe;$result.sourceFile=$file.Name;$result.passed=$true
+$result.report=$safe;$result.sourceFile=$file.Name
+ if($safe.status -ceq 'PUBLISHER_OPERATOR_DEPLOYED_LOCKED'){
+$t=Invoke-RestMethod 'http://127.0.0.1:8080/api/v1/telegram/status' -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+$channel=@{}
+  foreach($key in @('enabled','configured','paired','privateChatOnly')){
+   if($t.$key -isnot [bool]){throw 'TELEGRAM_STATUS_INVALID'}
+$channel[$key]=$t.$key
+  }
+$channel.paper=($t.executionMode -ceq 'PAPER')
+$channel.longPolling=($t.transport -ceq 'LONG_POLLING')
+$channel.ready=($channel.Values -notcontains $false)
+$result.telegram=$channel
+ }
  if($safe.stage -eq 'GATEWAY'){
   if(-not (Get-Command Get-SupervisedGatewayTaskObservation -ErrorAction SilentlyContinue)){. "$PSScriptRoot/SupervisedGatewayObservation.ps1"}
-  $result.gatewayTaskObservation=Get-SupervisedGatewayTaskObservation
+$result.gatewayTaskObservation=Get-SupervisedGatewayTaskObservation
  }
- $result.status='REPORT_COLLECTED_NOT_AUTOMATICALLY_ACCEPTED'
+$result.status='REPORT_COLLECTED_NOT_AUTOMATICALLY_ACCEPTED'
+$result.passed=$true
 }catch{$result.failure=if($_.Exception.Message -cmatch '^[A-Z_]+$'){$_.Exception.Message}else{'REPORT_COLLECTION_FAILED'}}
 [IO.File]::WriteAllText($ResultPath,($result|ConvertTo-Json -Depth 6))
 if(-not $result.passed){exit 1}

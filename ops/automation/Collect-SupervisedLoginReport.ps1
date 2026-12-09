@@ -114,12 +114,25 @@ try{
    @{stage=$_.stage;exitCode=[int]$_.exitCode;elapsedSeconds=[double]$_.elapsedSeconds}
   })
  }
- $result.report=$safe;$result.sourceFile=$file.Name;$result.passed=$true
+ $result.report=$safe;$result.sourceFile=$file.Name
+ if($safe.status -ceq 'PUBLISHER_OPERATOR_DEPLOYED_LOCKED'){
+  $t=Invoke-RestMethod 'http://127.0.0.1:8080/api/v1/telegram/status' -NoProxy -MaximumRedirection 0 -TimeoutSec 8
+  $channel=@{}
+  foreach($key in @('enabled','configured','paired','privateChatOnly')){
+   if($t.$key -isnot [bool]){throw 'TELEGRAM_STATUS_INVALID'}
+   $channel[$key]=$t.$key
+  }
+  $channel.paper=($t.executionMode -ceq 'PAPER')
+  $channel.longPolling=($t.transport -ceq 'LONG_POLLING')
+  $channel.ready=($channel.Values -notcontains $false)
+  $result.telegram=$channel
+ }
  if($safe.stage -eq 'GATEWAY'){
   if(-not (Get-Command Get-SupervisedGatewayTaskObservation -ErrorAction SilentlyContinue)){. "$PSScriptRoot/SupervisedGatewayObservation.ps1"}
   $result.gatewayTaskObservation=Get-SupervisedGatewayTaskObservation
  }
  $result.status='REPORT_COLLECTED_NOT_AUTOMATICALLY_ACCEPTED'
+ $result.passed=$true
 }catch{$result.failure=if($_.Exception.Message -cmatch '^[A-Z_]+$'){$_.Exception.Message}else{'REPORT_COLLECTION_FAILED'}}
 [IO.File]::WriteAllText($ResultPath,($result|ConvertTo-Json -Depth 6))
 if(-not $result.passed){exit 1}
