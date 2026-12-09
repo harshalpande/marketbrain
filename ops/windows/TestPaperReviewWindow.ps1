@@ -18,7 +18,9 @@ function ReportProgress($percent,$message){
 }
 function Invoke-WindowCheck($sql,$expected){
     $p=Invoke-PaperInstallerPsql $exe marketbrain 5432 $admin ([Net.NetworkCredential]::new('',$secret).Password) $sql
-    $report.steps+=@{stage=$report.stage;exitCode=$p.exitCode;timedOut=$p.timedOut;sqlState=($p.sqlStates|Select-Object -First 1)}
+    $step=@{stage=$report.stage;exitCode=$p.exitCode;timedOut=$p.timedOut}
+    if($p.sqlStates.Count -gt 0){$step.sqlState=$p.sqlStates[0]}
+    $report.steps+=$step
     if($p.exitCode -ne 0 -or $p.timedOut -or $p.stdout.Trim() -cne $expected){
         foreach($tag in @('Target drift','Concurrent credential operation','Credential baseline drift','Joint window mismatch')){
             if($tag -cin $p.assertionFailures){$report.failureCode=$tag.Replace(' ','_').ToUpperInvariant();break}
