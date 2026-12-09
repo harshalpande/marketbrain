@@ -276,3 +276,5 @@ During the subsequent explicitly supervised market-hours test, the operator comm
 ### 9 December 2026 — Operator deployment accepted
 
 Spare deployment run `31f04d3bd0c9449c97141cec561d84b7` reached `PUBLISHER_OPERATOR_DEPLOYED_LOCKED` in 124.34 seconds, with both credential lock checks and the operator check successful. Collection job `f52af9fd-3802-4104-bd59-159cd4934c0c` confirmed process environment cleanup. On collection of this deployment status the worker also checks the local Telegram status endpoint for PAPER mode, long polling, private-chat scope and an active binding. A reply to /status on the paired phone verifies the user-to-application and return path. Real Paytm-backed review callbacks require the supervised login and database credential windows.
+
+Queue job 9657cb3e-6478-4fce-acbf-aee50a8007c2 verified all six fields on the spare: Telegram enabled, configured, paired, private-chat-only, PAPER mode and long polling. Phone round-trip confirmation and G6 button outcomes remain pending.
