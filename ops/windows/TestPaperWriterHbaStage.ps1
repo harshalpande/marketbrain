@@ -59,6 +59,15 @@ Check ($state.postValidationPassed -and $state.hbaChanged) 'Apply success flags'
 Check ((Get-PaperHbaSddl $hba) -ceq $sddl) 'Real ACL preserved'
 Check ((Restore-PaperHbaBackup $dir) -ceq 'ORIGINAL_RESTORED') 'Manual recovery from persisted backup'
 Check ((Get-PaperHbaSddl $hba) -ceq $sddl -and (Get-PaperRestrictionHash (Read-PaperHbaBytes $hba)) -ceq $plan.originalHash) 'Original bytes and ACL restored'
+$publisherBytes=New-PaperHbaBackupCandidate $bytes $plan.originalHash 'publisher'
+$publisherPlan=@{kind='publisher';originalHash=$plan.originalHash;candidateHash=(Get-PaperRestrictionHash $publisherBytes);candidateBytes=$publisherBytes.Length;aclFingerprint=$plan.aclFingerprint}
+$publisherDir=New-PaperHbaBackup $hba $publisherPlan $backupRoot ([guid]::NewGuid().ToString('N'))
+$publisherState=@{}
+Invoke-PaperHbaTransaction $publisherDir {Check (([IO.File]::ReadAllText($hba)).Contains('host marketbrain marketbrain-paper-publisher 127.0.0.1/32 scram-sha-256')) 'Publisher source rule installed'} $publisherState
+Check ($publisherState.postValidationPassed) 'Publisher transaction verified'
+Check ((Restore-PaperHbaBackup $publisherDir) -ceq 'ORIGINAL_RESTORED') 'Publisher backup restores original'
+try {Invoke-PaperHbaTransaction $publisherDir {throw 'Publisher validation fixture'} $publisherState}catch{}
+Check ($publisherState.rollbackFileVerified -and (Get-PaperRestrictionHash (Read-PaperHbaBytes $hba)) -ceq $plan.originalHash) 'Publisher failed validation restored original'
 # Verify diagnostic precision without exposing original bytes, raw descriptors or account SIDs.
 $diagnostic=$null
 try{Assert-PaperHbaFileState $hba ('0'*64) $sddl 'TEST_CONTENT'}catch{$diagnostic=$_.Exception.Data['fileState']}

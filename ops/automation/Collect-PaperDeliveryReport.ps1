@@ -1,5 +1,5 @@
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
- $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-supervised-(login|deployment)-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+ $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-supervised-(login|deployment)-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
  if($files.Count -ne 1 -or !$files[0].Name.StartsWith('paper-')){return $null}
  $file=$files[0]
  if($file.Length -gt 2097152 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'DELIVERY_REPORT_FILE_REJECTED'}
@@ -31,7 +31,7 @@ function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review')
 }
 
 function Get-PublisherCatalogProjection($v,[byte[]]$bytes,[string]$name) {
- if($v.version -cnotin @('PAPER_PUBLISHER_PREFLIGHT_BUNDLE_V1','PAPER_PUBLISHER_REHEARSAL_BUNDLE_V1','PAPER_PUBLISHER_INSTALL_BUNDLE_V1','PAPER_PUBLISHER_CUSTODY_BUNDLE_V1','PAPER_PUBLISHER_CREDENTIAL_BUNDLE_V1') -or $v.runId -cnotmatch '^[a-f0-9]{32}$'){throw 'CATALOG_SCOPE_REJECTED'}
+ if($v.version -cnotin @('PAPER_PUBLISHER_PREFLIGHT_BUNDLE_V1','PAPER_PUBLISHER_REHEARSAL_BUNDLE_V1','PAPER_PUBLISHER_INSTALL_BUNDLE_V1','PAPER_PUBLISHER_CUSTODY_BUNDLE_V1','PAPER_PUBLISHER_CREDENTIAL_BUNDLE_V1','PAPER_PUBLISHER_ACCESS_V1') -or $v.runId -cnotmatch '^[a-f0-9]{32}$'){throw 'CATALOG_SCOPE_REJECTED'}
  function Project($value) {
   $out=[ordered]@{}
   foreach($hash in 'originalHash','candidateHash'){if($value.$hash -cmatch '^[A-F0-9]{64}$'){$out[$hash]=$value.$hash}}

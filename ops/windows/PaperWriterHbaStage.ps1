@@ -83,6 +83,22 @@ function Assert-PaperHbaFileState([string]$Path,[string]$Hash,[string]$Sddl,[str
         throw $stateError
     }
 }
+function New-PaperHbaBackupCandidate([byte[]]$Original,[string]$ExpectedHash,[string]$Kind) {
+    if(!$Kind -or $Kind -ceq 'writer'){return ,(New-PaperRestrictionCandidate $Original $ExpectedHash)}
+    if($Kind -cne 'publisher' -or (Get-PaperRestrictionHash $Original) -cne $ExpectedHash){throw 'HBA_STAGE_PLAN_DRIFT'}
+    $encoding=[Text.UTF8Encoding]::new($false,$true)
+    $text=$encoding.GetString($Original)
+    if(!$text -or $text.Contains([char]0) -or $text.Contains('marketbrain-paper-publisher')){throw 'HBA_STAGE_SOURCE_UNSUPPORTED'}
+    $nl=if($text.Contains("`r`n")){"`r`n"}else{"`n"}
+    $lines=@('# BEGIN MARKETBRAIN PAPER PUBLISHER',
+        'host marketbrain marketbrain-paper-publisher 127.0.0.1/32 scram-sha-256',
+        'local all,replication marketbrain-paper-publisher reject',
+        'host all,replication marketbrain-paper-publisher 0.0.0.0/0 reject',
+        'host all,replication marketbrain-paper-publisher ::/0 reject',
+        '# END MARKETBRAIN PAPER PUBLISHER','')
+    $offset=[int]($text[0] -eq [char]0xfeff)
+    return ,$encoding.GetBytes($text.Insert($offset,($lines -join $nl)))
+}
 function New-PaperHbaBackup([string]$Target,$Plan,[string]$BackupRoot,[string]$RunId) {
     if($RunId -cnotmatch '^[a-f0-9]{32}$'){throw 'HBA_STAGE_RUN_ID_INVALID'}
     $targetFull=Assert-PaperCustodyPath $Target
@@ -95,11 +111,12 @@ function New-PaperHbaBackup([string]$Target,$Plan,[string]$BackupRoot,[string]$R
     [void][IO.Directory]::CreateDirectory($dir);Protect-PaperHbaBackupAcl $dir -Directory
     $original=Read-PaperHbaBytes $targetFull;$sddl=Get-PaperHbaSddl $targetFull
     if((Get-PaperRestrictionHash $original) -cne $Plan.originalHash -or (Get-PaperRestrictionHash ([Text.Encoding]::UTF8.GetBytes($sddl))) -cne $Plan.aclFingerprint){throw 'HBA_STAGE_FILE_OR_ACL_DRIFT'}
-    $candidate=New-PaperRestrictionCandidate $original $Plan.originalHash
+    $kind=if($Plan -is [Collections.IDictionary] -or $Plan.PSObject.Properties['kind']){$Plan.kind}else{'writer'}
+    $candidate=New-PaperHbaBackupCandidate $original $Plan.originalHash $kind
     if((Get-PaperRestrictionHash $candidate) -cne $Plan.candidateHash -or $candidate.Length -ne $Plan.candidateBytes){throw 'HBA_STAGE_CANDIDATE_MISMATCH'}
     Write-PaperHbaNewFile (Join-Path $dir 'original.bin') $original
     Write-PaperHbaNewFile (Join-Path $dir 'candidate.bin') $candidate
-    $journal=[ordered]@{version='PAPER_HBA_BACKUP_V1';runId=$RunId;target=$targetFull;originalHash=$Plan.originalHash;candidateHash=$Plan.candidateHash;originalSddl=$sddl;aclFingerprint=$Plan.aclFingerprint;createdAtUtc=[DateTime]::UtcNow.ToString('o')}
+    $journal=[ordered]@{version='PAPER_HBA_BACKUP_V1';kind=$kind;runId=$RunId;target=$targetFull;originalHash=$Plan.originalHash;candidateHash=$Plan.candidateHash;originalSddl=$sddl;aclFingerprint=$Plan.aclFingerprint;createdAtUtc=[DateTime]::UtcNow.ToString('o')}
     Write-PaperHbaNewFile (Join-Path $dir 'recovery.json') ([Text.Encoding]::UTF8.GetBytes(($journal|ConvertTo-Json -Compress)))
     # Journal and both independently re-read byte copies are durable before touching the target.
     $null=Read-PaperHbaBackup $dir
@@ -116,7 +133,8 @@ function Read-PaperHbaBackup([string]$Directory) {
     if((Get-PaperRestrictionHash (Read-PaperHbaBytes (Join-Path $dir 'original.bin'))) -cne $j.originalHash -or
        (Get-PaperRestrictionHash (Read-PaperHbaBytes (Join-Path $dir 'candidate.bin'))) -cne $j.candidateHash -or
        (Get-PaperRestrictionHash ([Text.Encoding]::UTF8.GetBytes($j.originalSddl))) -cne $j.aclFingerprint){throw 'HBA_STAGE_BACKUP_HASH_MISMATCH'}
-    $rebuilt=New-PaperRestrictionCandidate (Read-PaperHbaBytes (Join-Path $dir 'original.bin')) $j.originalHash
+    $kind=if($j.PSObject.Properties['kind']){$j.kind}else{'writer'}
+    $rebuilt=New-PaperHbaBackupCandidate (Read-PaperHbaBytes (Join-Path $dir 'original.bin')) $j.originalHash $kind
     if((Get-PaperRestrictionHash $rebuilt) -cne $j.candidateHash){throw 'HBA_STAGE_BACKUP_INVALID'}
     return $j
 }
