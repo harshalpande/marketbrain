@@ -1,9 +1,9 @@
 #Requires -Version 7.2
-# Fixed read-only job: return only the compact supervised login report, never credentials.
+
 param([Parameter(Mandatory)][string]$ResultPath,[ValidateSet('Observe','Apply','FailureFixture')][string]$Mode='Observe')
 $ErrorActionPreference='Stop'
-# Fixed local application negative checks. No valid credentials, browser cookies,
-# session creation, broker requests, task changes or order endpoints.
+
+
 function Invoke-SupervisedBoundaryProbe {
  $checks=@(
   @{name='STATUS_MISSING_TOKEN';method='Post';path='/api/v1/paytm/supervised/status';code=401},
@@ -32,8 +32,8 @@ function Invoke-SupervisedBoundaryProbe {
  return @{version=1;test='SUPERVISED_APPLICATION_BOUNDARY_PROBES';passed=$passed;checks=$results;elapsedSeconds=$watch.Elapsed.TotalSeconds;ordersEnabled=$false;brokerCredentialsUsed=$false;sessionCreated=$false;status=$(if($passed){'BOUNDARY_PROBES_PASSED_CALLBACK_LIFECYCLE_PENDING'}else{'BOUNDARY_PROBES_REVIEW_REQUIRED'})}
 }
 
-# Read-only checks with the existing local token; require a locked session first.
-# Never start/login/unlock and never return the token or arbitrary response bodies.
+
+
 function Invoke-SupervisedReviewBoundaryProbe {
  $r=@{test='DEPLOYED_REVIEW_QUOTE_BOUNDARY';passed=$false;checks=@();ordersEnabled=$false;sessionCreated=$false;failure=$null}
  $token=$null;$headers=$null
@@ -146,7 +146,7 @@ function Get-PublisherDockerProbe {
  };return @{available=$true;checks=$rows;configurationRead=$false;databaseAccessed=$false}
 }
 
-# Read-only, fixed-task diagnostics. Never return task arguments, event messages or credentials.
+
 function Get-SupervisedGatewayTaskObservation {
  $r=@{readOnly=$true;ordersEnabled=$false;taskChanged=$false}
  try {
@@ -166,7 +166,7 @@ function Get-SupervisedGatewayTaskObservation {
   $log=Get-WinEvent -ListLog 'Microsoft-Windows-TaskScheduler/Operational' -ErrorAction Stop
   $r.eventLogEnabled=[bool]$log.IsEnabled
   if($log.IsEnabled){
-   # Filter by the fixed task on the event service; do not return arbitrary message text.
+   
    $filter="*[System[TimeCreated[timediff(@SystemTime) <= 86400000]]] and *[EventData[Data[@Name='TaskName']='\MarketBrain-Gateway-Supervisor-v1']]"
    $r.events=@(Get-WinEvent -LogName $log.LogName -FilterXPath $filter -MaxEvents 24 -ErrorAction Stop|ForEach-Object {
     $e=@{id=$_.Id;recordId=$_.RecordId;timeCreated=$_.TimeCreated.ToString('o');codes=@{}}
@@ -179,7 +179,7 @@ function Get-SupervisedGatewayTaskObservation {
  return $r
 }
 
-# Fixed supervised gateway reproduction. No task registration, password, key or policy changes.
+
 function Invoke-SupervisedGatewayStartupProbe {
  $r=@{test='SUPERVISED_GATEWAY_STARTUP';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;started=$false;cleanupPassed=$false;samples=@();failure=$null}
  $root='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
@@ -244,8 +244,8 @@ function Invoke-SupervisedGatewayStartupProbe {
  return $r
 }
 
-# Fixed saved-universe read. Only the existing local paper read token is read into
-# process memory. No broker login, gateway changes, database writes or orders.
+
+
 function Invoke-UniverseDocker([string[]]$Arguments) {
  $exe=(Get-Command docker.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
@@ -283,7 +283,7 @@ function Invoke-SupervisedUniverseProbe {
  return $r
 }
 
-# Fixed local negative lifecycle. Never follow a broker redirect or send a successful callback.
+
 function Invoke-LifecycleHttp($Client,[string]$Path,[string]$Token,[string]$Body,[string]$Cookie) {
  if($Path -cnotmatch '^(/api/v1/paytm/supervised/(status|start|lock)|/paytm/supervised/browser\?code=[A-Za-z0-9_-]{43}|/paytm/callback\?success=false&state=[A-Za-z0-9_-]{43})$'){throw 'LIFECYCLE_PATH_REJECTED'}
  $method=if($Path.StartsWith('/api/')){[Net.Http.HttpMethod]::Post}else{[Net.Http.HttpMethod]::Get}
@@ -320,7 +320,7 @@ function Invoke-SupervisedLifecycleProbe {
   $handler=[Net.Http.HttpClientHandler]::new();$handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
   $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(8);$client.MaxResponseContentBufferSize=8192
   Read-LifecycleState 'LOCKED' 'INITIAL_LOCKED'
-  # Test-only anchor; no freshness claim or exchange is possible with success=false callbacks.
+  
   $body='{"apiKey":"local-negative-fixture","apiSecret":"not-a-broker-secret","vpsEpochMilliseconds":1795219200000}'
   $owned=$true
   $reply=Invoke-LifecycleHttp $client '/api/v1/paytm/supervised/start' $token $body $null
@@ -396,7 +396,7 @@ function Resolve-PaytmQuoteMappingFromCsv {
 }
 function Get-PaytmQuoteMapping {
  param([Parameter(Mandatory)][string]$Symbol)
- # Public reference data only. No broker credentials; no fallback URL or redirects.
+ 
  $handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false
  $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(25);$client.MaxResponseContentBufferSize=4194304
  $response=$null
@@ -413,14 +413,14 @@ function Get-PaytmQuoteMapping {
  } finally {if($response){$response.Dispose()};$client.Dispose();$handler.Dispose()}
 }
 
-# Public master plus existing saved-universe endpoint. No broker login or writes.
+
 function Invoke-SupervisedIdentityProbe {
  $r=[ordered]@{test='PROVIDER_AND_SAVED_UNIVERSE_IDENTITY';passed=$false;ordersEnabled=$false;currentMembershipVerified=$false;providerIsinVerified=$false;failure=$null}
  try{
   $m=Get-PaytmQuoteMapping -Symbol RELIANCE
   $u=Invoke-SupervisedUniverseProbe
   if(-not $u.passed -or $u.universeMatch.symbol -cne $m.symbol -or $m.exchange -cne 'NSE' -or $m.series -cne 'EQ' -or $m.instrumentType -cne 'ES'){throw 'IDENTITY_CORROBORATION_FAILED'}
-  # Explicit fields only: no raw CSV, local token, or unknown provider values.
+  
   if($m.symbol -cne 'RELIANCE' -or [string]$m.securityId -cnotmatch '^[1-9][0-9]{0,7}$' -or $m.sha256 -cnotmatch '^[A-F0-9]{64}$'){throw 'IDENTITY_MAPPING_REJECTED'}
   $r.mapping=@{symbol=$m.symbol;securityId=[int]$m.securityId;exchange='NSE';series='EQ';sha256=$m.sha256;source='PAYTM_PUBLIC_EQUITY_MASTER'}
   $r.savedUniverse=$u.universeMatch
@@ -669,7 +669,24 @@ if($Mode -eq 'Apply'){
 }
 if($Mode -eq 'Observe'){
  $delivery=Get-PaperDeliveryReport
- if($null -ne $delivery){[IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0}
+ if($null -ne $delivery){
+  if($delivery.sha256 -ceq 'E8157FA870063AB3B61C44C4F1BA2A9828A131E6D3EF167089D6E6C81191CD6C'){
+   $ids=@(docker.exe ps -q --filter 'label=com.docker.compose.service=marketbrain-service')
+   if($LASTEXITCODE -ne 0 -or $ids.Count -ne 1 -or $ids[0] -cnotmatch '^[a-f0-9]{12}$'){throw 'PUBLISHER_CONTAINER_AMBIGUOUS'}
+   $checks=@{}
+   foreach($pair in @('EXECUTION_MODE=PAPER','PAPER_REVIEW_ENABLED=true','PAPER_REVIEW_QUOTE_PROVIDER=PAYTM','PAPER_PUBLISHER_ENABLED=true')){
+    $key,$value=$pair.Split('=')
+    $current=docker.exe exec $ids[0] printenv "MARKETBRAIN_$key"
+    if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_ENV_OBSERVATION_FAILED'}
+    $checks[$key]=($LASTEXITCODE -eq 0 -and $current -ceq $value)
+   }
+   docker.exe exec $ids[0] test -S /run/marketbrain-publisher/control.sock
+   if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_SOCKET_OBSERVATION_FAILED'}
+   $checks.socketPresent=$LASTEXITCODE -eq 0
+   $delivery.runtimeChecks=$checks
+  }
+  [IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0
+ }
 }
 
 $result=[ordered]@{version=1;test='SUPERVISED_LOGIN_REPORT_COLLECTION';passed=$false;ordersEnabled=$false;failure=$null}

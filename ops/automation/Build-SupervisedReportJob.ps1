@@ -47,13 +47,38 @@ if($Mode -eq 'Apply'){
 }
 if($Mode -eq 'Observe'){
  $delivery=Get-PaperDeliveryReport
- if($null -ne $delivery){[IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0}
+ if($null -ne $delivery){
+  if($delivery.sha256 -ceq 'E8157FA870063AB3B61C44C4F1BA2A9828A131E6D3EF167089D6E6C81191CD6C'){
+   $ids=@(docker.exe ps -q --filter 'label=com.docker.compose.service=marketbrain-service')
+   if($LASTEXITCODE -ne 0 -or $ids.Count -ne 1 -or $ids[0] -cnotmatch '^[a-f0-9]{12}$'){throw 'PUBLISHER_CONTAINER_AMBIGUOUS'}
+   $checks=@{}
+   foreach($pair in @('EXECUTION_MODE=PAPER','PAPER_REVIEW_ENABLED=true','PAPER_REVIEW_QUOTE_PROVIDER=PAYTM','PAPER_PUBLISHER_ENABLED=true')){
+    $key,$value=$pair.Split('=')
+    $current=docker.exe exec $ids[0] printenv "MARKETBRAIN_$key"
+    if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_ENV_OBSERVATION_FAILED'}
+    $checks[$key]=($LASTEXITCODE -eq 0 -and $current -ceq $value)
+   }
+   docker.exe exec $ids[0] test -S /run/marketbrain-publisher/control.sock
+   if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_SOCKET_OBSERVATION_FAILED'}
+   $checks.socketPresent=$LASTEXITCODE -eq 0
+   $delivery.runtimeChecks=$checks
+  }
+  [IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0
+ }
 }
 
 '@
 $source=$source.Replace("`$ErrorActionPreference='Stop'","`$ErrorActionPreference='Stop'"+"`n"+$insertion)
 $target=Join-Path $PSScriptRoot 'jobs/PaytmDenialRecovery.ps1'
 $source=$source.Replace("`r`n","`n")
+# Omit standalone explanatory comments from the transport artifact only. Parser tokens preserve
+# directives, string literals (including embedded Java) and executable source.
+$tokens=$null;$errors=$null
+$null=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'SUPERVISED_REPORT_PARSE_FAILED'}
+foreach($token in @($tokens|Where-Object {$_.Kind -eq 'Comment' -and $_.Text -match '^# ' }|Sort-Object {$_.Extent.StartOffset} -Descending)){
+ $source=$source.Remove($token.Extent.StartOffset,$token.Extent.EndOffset-$token.Extent.StartOffset)
+}
 if([Text.Encoding]::UTF8.GetByteCount($source) -gt 65536){throw 'SUPERVISED_REPORT_ARTIFACT_TOO_LARGE'}
 if($Check){if([IO.File]::ReadAllText($target).Replace("`r`n","`n") -cne $source.Replace("`r`n","`n")){throw 'SUPERVISED_REPORT_ARTIFACT_DRIFT'}}
 else{[IO.File]::WriteAllText($target,$source,[Text.UTF8Encoding]::new($false))}
