@@ -4,6 +4,7 @@ $ErrorActionPreference='Stop'
 $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Collect-SupervisedLoginReport.ps1'))
 $probe=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedBoundaryProbe.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Collect-PaperDeliveryReport.ps1'))
+$probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PendingTelegramDelivery.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedGatewayObservation.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedGatewayStartupProbe.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedUniverseProbe.ps1'))
@@ -83,6 +84,8 @@ if($Mode -eq 'Observe'){
 
 '@
 $source=$source.Replace("`$ErrorActionPreference='Stop'","`$ErrorActionPreference='Stop'"+"`n"+$insertion)
+$source=$source.Replace('$result.report=$safe;$result.sourceFile=$file.Name',
+ '$result.report=$safe;$result.sourceFile=$file.Name'+"`n"+' if($result.blockedRunId){$result.pendingDeliveries=@(Get-PendingTelegramDelivery $safe.runId)}')
 $target=Join-Path $PSScriptRoot 'jobs/PaytmDenialRecovery.ps1'
 $source=$source.Replace("`r`n","`n")
 # Omit standalone explanatory comments from the transport artifact only. Parser tokens preserve
