@@ -21,6 +21,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/PaytmAuthenticatedExpiry.ps1"
 . "$PSScriptRoot/PaytmAuthenticatedRestart.ps1"
 . "$PSScriptRoot/PaytmTransportFailure.ps1"
+. "$PSScriptRoot/PaytmSupervisedGatewayStartup.ps1"
 $id=[guid]::NewGuid().ToString('N');$timer=[Diagnostics.Stopwatch]::StartNew()
 $null=New-Item -ItemType Directory -Force -Path $OutputDirectory
 $path=Join-Path $OutputDirectory "paytm-supervised-login-$id.json"
@@ -93,6 +94,9 @@ try {
  $gatewayWork='C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1'
  if(Test-Path "$gatewayWork/blocked.json"){throw 'SUPERVISED_GATEWAY_EXISTING_FAILURE'}
  $previous=(Get-Content "$gatewayWork/status.json" -Raw|ConvertFrom-Json).instanceId
+ if($previous -cnotmatch '^[a-f0-9]{32}$'){throw 'SUPERVISED_GATEWAY_BASELINE_INVALID'}
+ $startupLimit=120
+ $sawFresh=$false
  $gatewayStarted=$true
  $null=Enable-ScheduledTask -TaskName $taskName
  Start-ScheduledTask -TaskName $taskName
@@ -106,11 +110,16 @@ try {
   $phase=if([string]$v.phase -cmatch '^[A-Z_]{1,60}$'){[string]$v.phase}else{'INVALID'}
   $report.gatewayStartup.samples=@($report.gatewayStartup.samples|Select-Object -Last 19)+@(@{seconds=[math]::Round($wait.Elapsed.TotalSeconds,2);newInstance=($v.instanceId -ne $previous);phase=$phase;sequence=[long]$v.sequence;taskState=$taskState;taskResult=$taskResult})
   Save-SupervisedReport
-  if($v.instanceId -ne $previous -and $v.phase -eq 'BLOCKED'){throw 'SUPERVISED_GATEWAY_BLOCKED'}
-  if($v.instanceId -ne $previous -and $v.phase -eq 'TRANSPORT_READY' -and $v.ordersEnabled -eq $false){$ready=$true;break}
-  Write-Progress -Activity 'Supervised Paytm login' -PercentComplete 20 -Status "Starting gateway: $([int]$wait.Elapsed.TotalSeconds)/60 seconds"
- }while($wait.Elapsed.TotalSeconds -lt 60)
- if(-not $ready){throw 'SUPERVISED_GATEWAY_TIMEOUT'}
+  $decision=Get-SupervisedGatewayStartupDecision $v $previous $taskState
+  if($decision -ne 'PREVIOUS'){$sawFresh=$true}
+  if($decision -ceq 'BLOCKED'){throw 'SUPERVISED_GATEWAY_BLOCKED'}
+  if($decision -ceq 'READY'){$ready=$true;break}
+  Write-Progress -Activity 'Supervised Paytm login' -PercentComplete 20 -Status "Starting gateway: $([int]$wait.Elapsed.TotalSeconds)/$startupLimit seconds"
+ }while($wait.Elapsed.TotalSeconds -lt $startupLimit)
+ if(-not $ready){
+  if($sawFresh){throw 'SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT'}
+  throw (Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments)
+ }
  $report.gatewayStartup.ready=$true;Save-SupervisedReport
  Write-Host '[35%] Enter app credentials locally, then read VPS time over pinned SSH.'
  $apiKey=Read-LocalSecret 'Paytm developer app API key'
