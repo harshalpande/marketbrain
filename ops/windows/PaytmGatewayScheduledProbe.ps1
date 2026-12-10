@@ -35,9 +35,14 @@ function New-PaytmScheduledWorkerSource([string]$RunId) {
     $c=Get-PaytmScheduledProbeContract $RunId
     $template=@'
 $ErrorActionPreference='Stop'
+# One flushed byte per milestone. A killed worker leaves its completed prefix intact.
+function Mark([byte]$Step){
+ $mode=if($Step -eq 1){'CreateNew'}else{'Append'}
+ $s=[IO.File]::Open('__RESULT__.steps',$mode,'Write','Read')
+ try{$s.WriteByte($Step);$s.Flush($true)}finally{$s.Dispose()}
+}
+Mark 1
 $root='__ROOT__'
-. ([scriptblock]::Create([IO.File]::ReadAllText($root+'\library.ps1')))
-. ([scriptblock]::Create([IO.File]::ReadAllText($root+'\native.ps1')))
 $report=[ordered]@{version=1;runId='__RUN__';stage='IDENTITY';processId=$PID;sessionId=$null;
  identityVerified=$false;nonAdmin=$false;nonInteractiveSession=$false;privateCopyAbsent=$false;
  agentIdentityVerified=$false;signingChecks=0;failure=$null;elapsedSeconds=0;nativeObservations=@();
@@ -62,6 +67,11 @@ function Invoke-ObservedAgent([string]$Operation,[string[]]$Arguments){
  }
 }
 try {
+ Mark 2
+ . ([scriptblock]::Create([IO.File]::ReadAllText($root+'\library.ps1')))
+ Mark 3
+ . ([scriptblock]::Create([IO.File]::ReadAllText($root+'\native.ps1')))
+ Mark 4
  $id=Get-PaytmCustodyIdentity
  if($id.sid -cne (Get-PaytmKeyContract).accountSid -or -not $id.nonAdmin){throw 'SCHEDULE_WORKER_IDENTITY'}
  $report.identityVerified=$true;$report.nonAdmin=$true
@@ -69,11 +79,15 @@ try {
  if($report.sessionId -ne 0){throw 'SCHEDULE_INTERACTIVE_SESSION'};$report.nonInteractiveSession=$true
  if([IO.File]::Exists($root+'\gateway.openssh')){throw 'SCHEDULE_PRIVATE_STAGING_PRESENT'};$report.privateCopyAbsent=$true
  $report.stage='AGENT'
+ Mark 5
  Assert-PaytmAgentResult (Invoke-ObservedAgent 'LIST_IDENTITIES' @('-l')) Expected;$report.agentIdentityVerified=$true
+ Mark 6
  $report.stage='SIGNING'
  foreach($attempt in 1..2){
+  Mark (5+2*$attempt)
   Assert-PaytmSigningResult (Invoke-ObservedAgent ('SIGN_'+$attempt) @('-T',($root+'\gateway.pub'))) $true
   $report.signingChecks++
+  Mark (6+2*$attempt)
  }
  $report.stage='COMPLETE'
 }catch{
@@ -87,6 +101,18 @@ try {
 if($report.failure){throw $report.failure}
 '@
     $template.Replace('__ROOT__',(Get-PaytmKeyContract).root.Replace("'","''")).Replace('__RUN__',$RunId).Replace('__RESULT__',$c.result.Replace("'","''"))
+}
+function Get-PaytmSigningCheckpoint([string]$ResultPath) {
+    $path=Assert-PaytmAccountPath ($ResultPath+'.steps')
+    if(-not (Test-Path -LiteralPath $path -ErrorAction Stop)){return 'NO_MARKER_OBSERVED'}
+    $stages=@('NO_MARKER_OBSERVED','WORKER_ENTERED','LOADING_LIBRARY','LOADING_NATIVE_HELPER','CHECKING_IDENTITY','LISTING_AGENT_KEYS','KEY_VERIFIED','FIRST_SIGNATURE_STARTED','FIRST_SIGNATURE_VERIFIED','SECOND_SIGNATURE_STARTED','SECOND_SIGNATURE_VERIFIED')
+    $s=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite))
+    try{
+        $count=$s.Length
+        if($count -ge $stages.Count){throw 'SCHEDULE_CHECKPOINT_INVALID'}
+        for($i=1;$i -le $count;$i++){if($s.ReadByte() -ne $i){throw 'SCHEDULE_CHECKPOINT_INVALID'}}
+        return $stages[$count]
+    }finally{$s.Dispose()}
 }
 function Get-PaytmScheduledArguments([string]$RunId) {
     $c=Get-PaytmScheduledProbeContract $RunId

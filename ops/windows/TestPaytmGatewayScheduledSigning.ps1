@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]param(
     [switch]$InspectExisting,
+    [switch]$TraceRetainedTimeout,
     [string]$AgentFailureReportPath,
     [string]$CustodyReportPath='C:\MarketBrainData\Review\paytm-key-custody-20261102-112446-29cb6394513a47f687351825698006d5.json',
     [string]$OutputDirectory='C:\MarketBrainData\Review')
@@ -60,8 +61,16 @@ try {
   Write-Host 'Existing task definitions and prior result summaries captured. No task or credential changes.'
   return
  }
- if($existing.Count){throw 'SCHEDULE_PREVIOUS_PROBE_REVIEW_REQUIRED'}
- foreach($p in @($c.directory,$c.result)){$null=Assert-PaytmAccountPath $p;if(Test-Path -LiteralPath $p){throw 'SCHEDULE_PATH_COLLISION'}}
+ if($TraceRetainedTimeout){
+  $old=@($report.existingProbes)
+  if($old.Count -ne 1 -or $old[0].runId -cne '0779f8cfa58847dd804f59b613e5071c' -or
+     $old[0].state -cne 'Disabled' -or !$old[0].definitionMatches -or $old[0].definition.settings.Enabled -cne 'False' -or
+     $old[0].workerHash -cne '486B91A7273DCAEB5C20B3E024E623E948B30428B2431ECB2F7C2CF1FEE38EE6' -or
+     $old[0].previousReportSha256 -cne '7439CF9A8D733AB42727771535356EAE1091DCFDE7F7FEE3162BA483F43EC2B4'){
+   throw 'SCHEDULE_RETAINED_TASK_CHANGED'
+  }
+ }elseif($existing.Count){throw 'SCHEDULE_PREVIOUS_PROBE_REVIEW_REQUIRED'}
+ foreach($p in @($c.directory,$c.result,($c.result+'.steps'))){$null=Assert-PaytmAccountPath $p;if(Test-Path -LiteralPath $p){throw 'SCHEDULE_PATH_COLLISION'}}
  Write-Host 'Creates one temporary, non-admin, demand-start task with a 2-minute execution limit and no triggers.'
  Write-Host 'Windows Task Scheduler needs the existing Windows gateway account password. No SSH passphrase is requested.'
  Write-Host 'The task only checks its identity and signs locally twice. Successful task is removed; failed task is disabled and retained for review.'
@@ -121,6 +130,10 @@ try {
  }
  if($report.taskStarted -and $null -eq $report.worker -and (Test-Path -LiteralPath $c.result)){
   try{$partial=Read-PaytmRepairJson $c.result 8192;if($partial.runId -ceq $run){$report.worker=$partial}}catch{}
+ }
+ if($report.taskStarted){
+  try{$report.workerCheckpoint=Get-PaytmSigningCheckpoint $c.result}
+  catch{$report.workerCheckpoint='CHECKPOINT_UNREADABLE'}
  }
  if($null -ne $password){$password.Dispose()}
  if($AgentFailureReportPath -and $report.Contains('productionBefore')){

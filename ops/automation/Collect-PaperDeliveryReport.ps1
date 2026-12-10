@@ -1,11 +1,19 @@
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
- $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|(?:gateway-heartbeat|paytm-supervised-(login|deployment))-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
- if($files.Count -ne 1 -or $files[0].Name.StartsWith('paytm-')){return $null}
+ $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-scheduled-signing-[0-9]{8}-[0-9]{6}-[a-f0-9]{32}|(?:gateway-heartbeat|paytm-supervised-(login|deployment))-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+ if($files.Count -ne 1 -or $files[0].Name.StartsWith('paytm-supervised-')){return $null}
  $file=$files[0]
  if($file.Length -gt 2097152 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'DELIVERY_REPORT_FILE_REJECTED'}
  $bytes=[IO.File]::ReadAllBytes($file.FullName)
  if($bytes.Length -gt 2097152){throw 'DELIVERY_REPORT_FILE_REJECTED'}
  $v=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+ if($file.Name.StartsWith('paytm-scheduled-signing-')){
+  if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or !$file.Name.EndsWith($v.runId+'.json')){throw 'SIGNING_ID_INVALID'}
+  $h=@{test='SCHEDULED_SIGNING_OBSERVATION';sourceFile=$file.Name}
+  foreach($n in 'stage','status','failure','cleanupFailure','workerCheckpoint'){if($null -ne $v.$n){if($v.$n -isnot [string] -or $v.$n -cnotmatch '^[A-Z0-9_]{1,100}$'){throw 'SIGNING_FIELD_INVALID'};$h[$n]=$v.$n}}
+  foreach($n in 'taskStarted','taskDisabled','taskRemoved','ordersEnabled'){if($v.$n -isnot [bool]){throw 'SIGNING_FLAG_INVALID'};$h[$n]=$v.$n}
+  if($null -ne $v.worker -and $v.worker.signingChecks -in 0,1,2){$h.signingChecks=[int]$v.worker.signingChecks}
+  return $h
+ }
  if($file.Name.StartsWith('gateway-heartbeat-')){
   if($v.version -ne 1 -or $file.Name -cne "gateway-heartbeat-$($v.id).json" -or $v.status -cnotin 'STARTING','GATEWAY_VERIFIED','REVIEW_REQUIRED'){throw 'HEARTBEAT_REPORT_INVALID'}
   $h=@{test='GATEWAY_HEARTBEAT_OBSERVATION';sourceFile=$file.Name;status=$v.status}
