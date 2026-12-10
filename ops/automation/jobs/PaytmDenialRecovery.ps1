@@ -447,138 +447,9 @@ $r.passed=$true;$r.status='SYMBOL_CORROBORATED_FULL_IDENTITY_PENDING'
 return $r
 }
 
-$script:deployedQualitySource=@'
-import java.nio.file.*;
-import java.net.*;
-import java.time.*;
-import java.util.*;
-import java.util.jar.*;
-import java.lang.reflect.*;
-import java.security.*;
-import java.net.http.*;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.*;
-import javax.net.ssl.*;
-
-/** Isolated synthetic inputs against the copied deployed assessor; no application boot or networking. */
-public final class DeployedQuoteQualityProbe {
-static final class FixtureHttp extends HttpClient {
-String body;int calls;
-public Optional<java.net.CookieHandler> cookieHandler(){return Optional.empty();}
-public Optional<Duration> connectTimeout(){return Optional.empty();}
-public Redirect followRedirects(){return Redirect.NEVER;}
-public Optional<ProxySelector> proxy(){return Optional.empty();}
-public SSLContext sslContext(){try{return SSLContext.getDefault();}catch(Exception e){throw new IllegalStateException(e);}}
-public SSLParameters sslParameters(){return new SSLParameters();}
-public Optional<Authenticator> authenticator(){return Optional.empty();}
-public Version version(){return Version.HTTP_1_1;}
-public Optional<Executor> executor(){return Optional.empty();}
-public <T> HttpResponse<T> send(HttpRequest request,HttpResponse.BodyHandler<T> handler){
-calls++;
-if(!request.uri().toString().equals("https://developer.paytmmoney.com/data/v1/price/live?mode=LTP&pref=NSE:2885:EQUITY")||!request.method().equals("GET")||!request.headers().firstValue("x-jwt-token").orElse("").equals("fixture-read-only"))throw new IllegalStateException("REQUEST_SCOPE_FAILED");
-var headers=HttpHeaders.of(Map.of(),(a,b)->true);
-var info=new HttpResponse.ResponseInfo(){public int statusCode(){return 200;}public HttpHeaders headers(){return headers;}public Version version(){return Version.HTTP_1_1;}};
-var sub=handler.apply(info);
-sub.onSubscribe(new Flow.Subscription(){public void request(long n){}public void cancel(){}});
-sub.onNext(List.of(ByteBuffer.wrap(body.getBytes(StandardCharsets.UTF_8))));sub.onComplete();
-T value=sub.getBody().toCompletableFuture().join();
-return new HttpResponse<T>(){
-public int statusCode(){return 200;}public HttpRequest request(){return request;}public Optional<HttpResponse<T>> previousResponse(){return Optional.empty();}
-public HttpHeaders headers(){return headers;}public T body(){return value;}public Optional<SSLSession> sslSession(){return Optional.of(sslContext().createSSLEngine().getSession());}
-public URI uri(){return request.uri();}public Version version(){return Version.HTTP_1_1;}
-};
-}
-public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest r,HttpResponse.BodyHandler<T> h){throw new UnsupportedOperationException();}
-public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest r,HttpResponse.BodyHandler<T> h,HttpResponse.PushPromiseHandler<T> p){throw new UnsupportedOperationException();}
-public void shutdownNow(){}
-}
-record Case(String name, String body, String expected, boolean fresh) {}
-static final Instant NOW=Instant.parse("2026-11-25T04:00:00Z");
-static final long RAW=NOW.getEpochSecond()-315532800L;
-static String row(String id,String mode,String found,String price,String time) {
-return "{\"security_id\":"+id+",\"mode\":\""+mode+"\",\"found\":"+found+",\"last_price\":"+price+",\"last_trade_time\":"+time+"}";
-}
-static String body(String row){return "{\"data\":["+row+"]}";}
-static Case c(String name,String row,String status){return new Case(name,body(row),status,false);}
-static List<Case> cases(){
-String good=row("2885","LTP","true","100",Long.toString(RAW));
-return List.of(
-new Case("fresh",body(good),"FRESH_QUOTE_OBSERVED",true),
-new Case("exact15Seconds",body(row("2885","LTP","true","100",Long.toString(RAW-15))),"FRESH_QUOTE_OBSERVED",true),
-c("stale",row("2885","LTP","true","100",Long.toString(RAW-16)),"STALE_QUOTE"),
-c("future",row("2885","LTP","true","100",Long.toString(RAW+1)),"FUTURE_TIMESTAMP"),
-c("notFound",row("2885","LTP","false","100",Long.toString(RAW)),"NO_QUOTE"),
-c("wrongId",row("1","LTP","true","100",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("textId",row("\"2885\"","LTP","true","100",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("wrongMode",row("2885","FULL","true","100",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("textFound",row("2885","LTP","\"true\"","100",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("missingPrice",good.replace(",\"last_price\":100",""),"MALFORMED_QUOTE"),
-c("textPrice",row("2885","LTP","true","\"100\"",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("zeroPrice",row("2885","LTP","true","0",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("negativePrice",row("2885","LTP","true","-1",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("excessivePrice",row("2885","LTP","true","1000000001",Long.toString(RAW)),"MALFORMED_QUOTE"),
-c("missingTime",good.replace(",\"last_trade_time\":"+RAW,""),"MISSING_OR_INVALID_TIMESTAMP"),
-c("textTime",row("2885","LTP","true","100","\""+RAW+"\""),"MISSING_OR_INVALID_TIMESTAMP"),
-c("millisecondsTime",row("2885","LTP","true","100",Long.toString(NOW.toEpochMilli())),"MISSING_OR_INVALID_TIMESTAMP"),
-c("overflowTime",row("2885","LTP","true","100","99999999999999999999999"),"MISSING_OR_INVALID_TIMESTAMP"),
-new Case("duplicate",body(good+","+good),"MALFORMED_QUOTE",false),
-new Case("emptyData","{\"data\":[]}","MALFORMED_QUOTE",false),
-new Case("missingData","{}","MALFORMED_QUOTE",false),
-new Case("providerError","{\"error\":\"fixture\",\"data\":["+good+"]}","MALFORMED_QUOTE",false),
-new Case("nullReply","null","MALFORMED_QUOTE",false),
-new Case("arrayReply","[]","MALFORMED_QUOTE",false));
-}
-public static void main(String[] args)throws Exception{
-Path artifact=Path.of(args[0]), dir=Files.createTempDirectory(artifact.getParent(),"quality-classes-");
-String entry="BOOT-INF/classes/in/marketbrain/marketdata/paytm/PaytmQuoteProbe.class";
-String classHash=null;List<URL> urls=new ArrayList<>();urls.add(dir.toUri().toURL());int libraries=0;
-try{
-try(JarFile jar=new JarFile(artifact.toFile())){
-var all=jar.entries();
-while(all.hasMoreElements()){
-var e=all.nextElement();String name=e.getName();
-boolean assessor=name.equals(entry), client=name.matches("BOOT-INF/classes/in/marketbrain/marketdata/paytm/PaytmSupervisedClient(\\$[A-Za-z0-9]+)?\\.class"), lib=name.matches("BOOT-INF/lib/jackson-(core|databind|annotations)-[0-9][A-Za-z0-9._-]*\\.jar");
-if(!assessor&&!client&&!lib)continue;
-if(e.getSize()<1||e.getSize()>8_000_000)throw new IllegalStateException("ENTRY_SIZE_REJECTED");
-byte[] bytes;try(var in=jar.getInputStream(e)){bytes=in.readNBytes(8_000_001);}
-if(bytes.length!=e.getSize())throw new IllegalStateException("ENTRY_READ_REJECTED");
-Path target=dir.resolve((assessor||client)?name.substring("BOOT-INF/classes/".length()):Path.of(name).getFileName().toString());
-Files.createDirectories(target.getParent());Files.write(target,bytes,StandardOpenOption.CREATE_NEW);
-if(assessor)classHash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-else if(lib){urls.add(target.toUri().toURL());libraries++;}
-}
-}
-if(classHash==null||libraries!=3)throw new IllegalStateException("ARTIFACT_COMPONENTS_MISSING");
-try(var loader=new URLClassLoader(urls.toArray(URL[]::new),ClassLoader.getPlatformClassLoader())){
-Class<?> mapperClass=loader.loadClass("com.fasterxml.jackson.databind.ObjectMapper");
-Object mapper=mapperClass.getConstructor().newInstance();Method parse=mapperClass.getMethod("readTree",String.class);
-var http=new FixtureHttp();var clientClass=loader.loadClass("in.marketbrain.marketdata.paytm.PaytmSupervisedClient");
-var ctor=clientClass.getDeclaredConstructor(HttpClient.class);ctor.setAccessible(true);Object client=ctor.newInstance(http);
-var quote=clientClass.getDeclaredMethod("quote",String.class,int.class);quote.setAccessible(true);
-Method assess=loader.loadClass("in.marketbrain.marketdata.paytm.PaytmQuoteProbe").getDeclaredMethod("assess",loader.loadClass("com.fasterxml.jackson.databind.JsonNode"),int.class,Instant.class);assess.setAccessible(true);
-List<Map<String,Object>> checks=new ArrayList<>();
-for(Case c:cases()){
-http.body=c.body();
-Map<?,?> result=(Map<?,?>)assess.invoke(null,quote.invoke(client,"fixture-read-only",2885),2885,NOW);
-boolean ok=c.expected().equals(result.get("status"))&&Boolean.valueOf(c.fresh()).equals(result.get("fresh"))&&Boolean.FALSE.equals(result.get("ordersEnabled"))&&Boolean.FALSE.equals(result.get("mappingVerified"));
-checks.add(Map.of("name",c.name(),"passed",ok,"expected",c.expected(),"actual",String.valueOf(result.get("status"))));
-}
-http.body="invalid-json";boolean rejected=false;
-try{quote.invoke(client,"fixture-read-only",2885);}catch(InvocationTargetException e){rejected="PAYTM_TRANSPORT_OR_JSON_FAILED".equals(e.getCause().getMessage());}
-checks.add(Map.of("name","invalidJson","passed",rejected,"expected","PAYTM_TRANSPORT_OR_JSON_FAILED","actual",rejected?"PAYTM_TRANSPORT_OR_JSON_FAILED":"UNEXPECTED"));
-boolean passed=checks.stream().allMatch(c->Boolean.TRUE.equals(c.get("passed")))&&http.calls==25;
-clientClass.getMethod("close").invoke(client);
-System.out.println(mapperClass.getMethod("writeValueAsString",Object.class).invoke(mapper,Map.of("passed",passed,"checks",checks,"assessorSha256",classHash,"scope","COPIED_DEPLOYED_CLIENT_ASSESSOR_SIMULATED_HTTP_NATIVE_JVM","ordersEnabled",false,"networkCalls",0,"simulatedHttpCalls",http.calls)));
-if(!passed)throw new IllegalStateException("QUALITY_ASSERTION_FAILED");
-}
-}finally{
-try(var files=Files.walk(dir)){for(Path p:files.sorted(Comparator.reverseOrder()).toList())Files.delete(p);}
-}
-}
-}
-
-'@
+$compressedJava=[IO.MemoryStream]::new([Convert]::FromBase64String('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'))
+$javaReader=[IO.StreamReader]::new([IO.Compression.GZipStream]::new($compressedJava,[IO.Compression.CompressionMode]::Decompress))
+try{$script:deployedQualitySource=$javaReader.ReadToEnd()}finally{$javaReader.Dispose()}
 function Invoke-SupervisedDeployedQualityProbe {
 $r=@{test='COPIED_DEPLOYED_QUOTE_QUALITY';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;applicationChanged=$false;failure=$null;cleanupPassed=$false}
 $dir=$null;$watch=[Diagnostics.Stopwatch]::StartNew()
@@ -713,6 +584,7 @@ if($Mode -ne 'Observe'){throw 'REPORT_OBSERVE_ONLY'}
 $files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
 if($files.Count -ne 1){throw 'SUPERVISED_REPORT_NOT_CREATED_YET'}
 $file=$files[0]
+for($index=0;$index -lt 2;$index++){
 if($file.Length -gt 16384 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'REPORT_FILE_REJECTED'}
 $stream=$null;$reader=$null
 try{
@@ -722,6 +594,18 @@ $reader=[IO.StreamReader]::new($stream)
 $v=$reader.ReadToEnd()|ConvertFrom-Json
 }finally{if($reader){$reader.Dispose()};if($stream){$stream.Dispose()}}
 if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or $v.ordersEnabled -ne $false){throw 'REPORT_SCOPE_REJECTED'}
+if($index -eq 1){
+if($v.runId -cne $batchId){throw 'PENDING_REPORT_ID_MISMATCH'}
+break
+}
+if($v.failure -cne 'SUPERVISED_PREVIOUS_BATCH_RECONCILIATION_REQUIRED'){break}
+$marker=Get-Item -LiteralPath (Join-Path $file.DirectoryName 'telegram-review.pending')
+if($marker.Attributes -band [IO.FileAttributes]::ReparsePoint -or $marker.Length -gt 128){throw 'PENDING_MARKER_INVALID'}
+if([IO.File]::ReadAllText($marker.FullName) -cnotmatch '^([a-f0-9]{32}) [0-9 :.\-+]+$'){throw 'PENDING_MARKER_INVALID'}
+$batchId=$Matches[1]
+$result.blockedRunId=$v.runId
+$file=Get-Item -LiteralPath (Join-Path $file.DirectoryName "paytm-supervised-login-$batchId.json")
+}
 $safe=[ordered]@{runId=$v.runId;ordersEnabled=$false}
 if($v.telegramReceipts){$t=@($v.telegramReceipts);if($t.Count -ne 3 -or @($t|Where-Object {$_ -isnot [string] -or $_ -cnotmatch '^[A-Z_]{1,64}$'}).Count){throw 'REPORT_RECEIPTS_INVALID'};$safe.telegramReceipts=$t}
 foreach($name in @('status','stage','failure','providerFailure','clockSource','applicationState')){

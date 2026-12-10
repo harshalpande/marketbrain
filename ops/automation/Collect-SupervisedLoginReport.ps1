@@ -8,6 +8,7 @@ try{
  $files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
  if($files.Count -ne 1){throw 'SUPERVISED_REPORT_NOT_CREATED_YET'}
  $file=$files[0]
+ for($index=0;$index -lt 2;$index++){
  if($file.Length -gt 16384 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'REPORT_FILE_REJECTED'}
  $stream=$null;$reader=$null
  try{
@@ -17,6 +18,18 @@ try{
   $v=$reader.ReadToEnd()|ConvertFrom-Json
  }finally{if($reader){$reader.Dispose()};if($stream){$stream.Dispose()}}
  if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or $v.ordersEnabled -ne $false){throw 'REPORT_SCOPE_REJECTED'}
+ if($index -eq 1){
+  if($v.runId -cne $batchId){throw 'PENDING_REPORT_ID_MISMATCH'}
+  break
+ }
+ if($v.failure -cne 'SUPERVISED_PREVIOUS_BATCH_RECONCILIATION_REQUIRED'){break}
+ $marker=Get-Item -LiteralPath (Join-Path $file.DirectoryName 'telegram-review.pending')
+ if($marker.Attributes -band [IO.FileAttributes]::ReparsePoint -or $marker.Length -gt 128){throw 'PENDING_MARKER_INVALID'}
+ if([IO.File]::ReadAllText($marker.FullName) -cnotmatch '^([a-f0-9]{32}) [0-9 :.\-+]+$'){throw 'PENDING_MARKER_INVALID'}
+ $batchId=$Matches[1]
+ $result.blockedRunId=$v.runId
+ $file=Get-Item -LiteralPath (Join-Path $file.DirectoryName "paytm-supervised-login-$batchId.json")
+ }
  $safe=[ordered]@{runId=$v.runId;ordersEnabled=$false}
  if($v.telegramReceipts){$t=@($v.telegramReceipts);if($t.Count -ne 3 -or @($t|Where-Object {$_ -isnot [string] -or $_ -cnotmatch '^[A-Z_]{1,64}$'}).Count){throw 'REPORT_RECEIPTS_INVALID'};$safe.telegramReceipts=$t}
  foreach($name in @('status','stage','failure','providerFailure','clockSource','applicationState')){

@@ -42,6 +42,16 @@ try {
  [IO.File]::WriteAllText($file,($fixture|ConvertTo-Json -Depth 6))
  & $script -ResultPath $output -Mode Observe
  if(-not ((Get-Content $output -Raw|ConvertFrom-Json).passed)){throw 'LOGIN_COMPATIBILITY_FAILED'}
+ $blocked='b'*32
+ $fixture.runId=$blocked
+ $fixture.failure='SUPERVISED_PREVIOUS_BATCH_RECONCILIATION_REQUIRED'
+ $blockedFile=Join-Path $dir "paytm-supervised-login-$blocked.json"
+ [IO.File]::WriteAllText($blockedFile,($fixture|ConvertTo-Json -Depth 6))
+ [IO.File]::SetLastWriteTimeUtc($blockedFile,[DateTime]::UtcNow.AddSeconds(2))
+ [IO.File]::WriteAllText((Join-Path $dir 'telegram-review.pending'),"$run 2026-12-10 07:00:00.000000+00")
+ & $script -ResultPath $output -Mode Observe
+ $collected=Get-Content $output -Raw|ConvertFrom-Json
+ if(!$collected.passed -or $collected.report.runId -cne $run -or $collected.blockedRunId -cne $blocked){throw 'PENDING_BATCH_LOOKUP_FAILED'}
  Write-Host 'SUPERVISED_REPORT_QUOTE_AND_LOGIN_FIXTURES_PASSED'
 }finally{
  # Unique generated fixture directory, created above; no application files are touched.

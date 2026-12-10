@@ -13,7 +13,19 @@ $probe+="`n"+([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../windows/PaytmQ
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedIdentityProbe.ps1'))
 $javaSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DeployedQuoteQualityProbe.java'))
 if($javaSource.Contains('"""')){throw 'REVIEW_JAVA_TEXT_BLOCK_INDENTATION'}
-$probe+="`n"+'$script:deployedQualitySource=@'+"'`n"+($javaSource -replace '(?m)^[ \t]+','')+"`n'@`n"
+# Compress the embedded fixture to keep the reviewed job within the queue size limit.
+$javaBytes=[Text.Encoding]::UTF8.GetBytes(($javaSource -replace "(?m)^[ `t]+","").Replace("`r`n","`n"))
+$buffer=[IO.MemoryStream]::new()
+$gzip=[IO.Compression.GZipStream]::new($buffer,[IO.Compression.CompressionLevel]::Optimal,$true)
+try{$gzip.Write($javaBytes,0,$javaBytes.Length)}finally{$gzip.Dispose()}
+$encoded=[Convert]::ToBase64String($buffer.ToArray())
+$buffer.Dispose()
+$probe+="`n"+'$compressedJava=[IO.MemoryStream]::new([Convert]::FromBase64String('+"'$encoded'"+'))'+"`n"
+$probe+=@'
+$javaReader=[IO.StreamReader]::new([IO.Compression.GZipStream]::new($compressedJava,[IO.Compression.CompressionMode]::Decompress))
+try{$script:deployedQualitySource=$javaReader.ReadToEnd()}finally{$javaReader.Dispose()}
+'@
+$probe+="`n"
 $probe+=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedDeployedQualityProbe.ps1'))
 $fixtures=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../windows/TestPaytmQuoteBatch.ps1'))
 $fixtures=($fixtures -split '\r?\n'|Where-Object {$_ -notmatch '^#Requires|^\. |^Write-Host'}) -join "`n"
