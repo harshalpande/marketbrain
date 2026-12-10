@@ -27,9 +27,20 @@ function Db([string]$sql){
  if($result.exitCode -ne 0 -or $result.timedOut){throw 'SUPERVISED_TELEGRAM_DATABASE_CHECK_FAILED'}
  return $result.stdout.Trim()
 }
-function LocalDocker([string[]]$commands,[byte[]]$bytes=$null){
+function LocalDocker([string[]]$commands,[byte[]]$bytes=$null,[switch]$Publishing){
  $result=Invoke-PaperRuntimeProcess $docker (@('--host','npipe:////./pipe/docker_engine')+$commands) $repo 160 $bytes
- if($result.exitCode -ne 0){throw 'SUPERVISED_TELEGRAM_CONTROL_FAILED'}
+ if($result.exitCode -ne 0){
+  if($Publishing){
+   $reply=$result.stdout | ConvertFrom-Json -ErrorAction SilentlyContinue
+   if($reply.state -cin @('PUBLISH_OPEN','PUBLISH_PREPARE','PUBLISH_ENQUEUE','PUBLISH_DISPATCH_ACCEPT','PUBLISH_DISPATCH_REJECT','PUBLISH_DISPATCH_EXPIRE','LOCKED')){
+    Assert-PaperRuntimeControl $reply $reply.state
+    $Report.applicationState=$reply.state
+    & $Checkpoint
+    throw "SUPERVISED_TELEGRAM_$($reply.state)"
+   }
+  }
+  throw 'SUPERVISED_TELEGRAM_CONTROL_FAILED'
+ }
  return $result.stdout.Trim()
 }
 function Control($command,$suffix,$expected,[byte[]]$bytes=$null){
@@ -37,7 +48,7 @@ function Control($command,$suffix,$expected,[byte[]]$bytes=$null){
  $argsList+=@($container,'java','-cp','/app/control','in.marketbrain.paper.PaperRuntimeControl',$command)
  if($command -ceq 'PUBLISH'){$argsList+=$BatchId}
  if($suffix){$argsList+=$suffix}
- Assert-PaperRuntimeControl ((LocalDocker $argsList $bytes)|ConvertFrom-Json) $expected
+ Assert-PaperRuntimeControl ((LocalDocker $argsList $bytes -Publishing:($command -ceq 'PUBLISH'))|ConvertFrom-Json) $expected
 }
 function Ledger {
  $row=Db @'

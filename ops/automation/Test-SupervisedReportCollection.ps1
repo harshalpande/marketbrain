@@ -43,6 +43,9 @@ try {
  & $script -ResultPath $output -Mode Observe
  if(-not ((Get-Content $output -Raw|ConvertFrom-Json).passed)){throw 'LOGIN_COMPATIBILITY_FAILED'}
  $blocked='b'*32
+ $fixture.applicationState='PUBLISH_PREPARE'
+ $fixture.failure='SUPERVISED_TELEGRAM_PUBLISH_PREPARE'
+ [IO.File]::WriteAllText($file,($fixture|ConvertTo-Json -Depth 6))
  $fixture.runId=$blocked
  $fixture.failure='SUPERVISED_PREVIOUS_BATCH_RECONCILIATION_REQUIRED'
  $blockedFile=Join-Path $dir "paytm-supervised-login-$blocked.json"
@@ -52,6 +55,7 @@ try {
  & $script -ResultPath $output -Mode Observe
  $collected=Get-Content $output -Raw|ConvertFrom-Json
  if(!$collected.passed -or $collected.report.runId -cne $run -or $collected.blockedRunId -cne $blocked){throw 'PENDING_BATCH_LOOKUP_FAILED'}
+ if($collected.report.applicationState -cne 'PUBLISH_PREPARE' -or $collected.report.failure -cne 'SUPERVISED_TELEGRAM_PUBLISH_PREPARE'){throw 'PUBLISH_FAILURE_NOT_COLLECTED'}
  Write-Host 'SUPERVISED_REPORT_QUOTE_AND_LOGIN_FIXTURES_PASSED'
 }finally{
  # Unique generated fixture directory, created above; no application files are touched.

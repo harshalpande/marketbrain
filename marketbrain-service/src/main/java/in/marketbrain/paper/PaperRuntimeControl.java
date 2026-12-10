@@ -60,7 +60,8 @@ public final class PaperRuntimeControl {
             response = receive(channel, 32, deadline);
             String result = new String(response, StandardCharsets.US_ASCII);
             if (!java.util.Set.of("LOCKED", "UNLOCKED", "REFUSED").contains(result)
-                    && !(operator && java.util.Set.of("THREE_SENT","REVIEW_REQUIRED").contains(result)))
+                    && !(operator && java.util.Set.of("THREE_SENT","REVIEW_REQUIRED","PUBLISH_OPEN","PUBLISH_PREPARE",
+                            "PUBLISH_ENQUEUE","PUBLISH_DISPATCH_ACCEPT","PUBLISH_DISPATCH_REJECT","PUBLISH_DISPATCH_EXPIRE").contains(result)))
                 throw new IOException("Invalid control response");
             return result;
         } finally {

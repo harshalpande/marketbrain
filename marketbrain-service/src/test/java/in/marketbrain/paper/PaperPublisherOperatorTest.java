@@ -45,13 +45,25 @@ class PaperPublisherOperatorTest {
     @Test void stopsOnUncertainSend() throws Exception {
         var operator=ready();
         when(publisher.dispatch(plan,"ACCEPT")).thenReturn("UNCERTAIN");
-        assertEquals("REVIEW_REQUIRED",operator.apply("PUBLISH "+id));
+        assertEquals("PUBLISH_DISPATCH_ACCEPT",operator.apply("PUBLISH "+id));
         verify(publisher,times(1)).dispatch(eq(plan),anyString());
     }
     @Test void existingDeliveryPreventsWholeBatchReplay() throws Exception {
         var operator=ready();
         when(publisher.enqueue(plan)).thenReturn(List.of("SENT","PENDING","PENDING"));
-        assertEquals("REVIEW_REQUIRED",operator.apply("PUBLISH "+id));
+        assertEquals("PUBLISH_ENQUEUE",operator.apply("PUBLISH "+id));
+        verify(publisher,never()).dispatch(any(),anyString());
+    }
+    @ParameterizedTest @ValueSource(strings={"OPEN","PREPARE","ENQUEUE"})
+    void identifiesStageBeforeDispatch(String stage) throws Exception {
+        var operator=ready();
+        var failure=new IllegalStateException("private detail");
+        switch(stage){
+            case "OPEN" -> when(runtime.open()).thenThrow(failure);
+            case "PREPARE" -> when(publisher.prepare(id,1L,"RELIANCE")).thenThrow(failure);
+            case "ENQUEUE" -> when(publisher.enqueue(plan)).thenThrow(failure);
+        }
+        assertEquals("PUBLISH_"+stage,operator.apply("PUBLISH "+id));
         verify(publisher,never()).dispatch(any(),anyString());
     }
     @Test void clientRoutesOnlyExactOperatorRequests() {

@@ -46,3 +46,19 @@ foreach($scenario in 'ok','open-uncertain','unknown-send','stale','ledger-change
  }finally{if([IO.File]::Exists($fixtureMarker)){[IO.File]::Delete($fixtureMarker)}}
 }
 Write-Host 'PASS: six paper Telegram batch workflow scenarios.'
+
+# Exercise the real control parser with the nonzero exit used by the Java client.
+. "$PSScriptRoot/PaperRuntimeReview.ps1"
+$start=$source.IndexOf('function LocalDocker(')
+$end=$source.IndexOf('function Ledger {',$start)
+. ([scriptblock]::Create($source.Substring($start,$end-$start)))
+function Invoke-PaperRuntimeProcess {
+ return @{exitCode=1;stdout=(@{version='PAPER_RUNTIME_CONTROL_V1';state=$wireState;databaseAuthenticationVerified=$false;actionExecutionEnabled=$false}|ConvertTo-Json -Compress)}
+}
+$Checkpoint={};$Report=@{}
+foreach($wireState in 'PUBLISH_OPEN','PUBLISH_PREPARE','PUBLISH_ENQUEUE','PUBLISH_DISPATCH_ACCEPT','PUBLISH_DISPATCH_REJECT','PUBLISH_DISPATCH_EXPIRE'){
+ $failure=''
+ try{Control PUBLISH '--operator' THREE_SENT}catch{$failure=$_.Exception.Message}
+ if($failure -cne "SUPERVISED_TELEGRAM_$wireState" -or $Report.applicationState -cne $wireState){throw 'PUBLISH_STAGE_LOST'}
+}
+Write-Host 'PASS: six operator failure stages preserved by launcher.'
