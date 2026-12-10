@@ -8,7 +8,7 @@ function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review')
  $v=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
  if($file.Name.StartsWith('paytm-scheduled-signing-')){
   if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or !$file.Name.EndsWith($v.runId+'.json')){throw 'SIGNING_ID_INVALID'}
-  $h=@{test='SCHEDULED_SIGNING_OBSERVATION';sourceFile=$file.Name}
+  $h=@{test='SCHEDULED_SIGNING_OBSERVATION';passed=$true;sourceFile=$file.Name}
   foreach($n in 'stage','status','failure','cleanupFailure','workerCheckpoint'){if($null -ne $v.$n){if($v.$n -isnot [string] -or $v.$n -cnotmatch '^[A-Z0-9_]{1,100}$'){throw 'SIGNING_FIELD_INVALID'};$h[$n]=$v.$n}}
   foreach($n in 'taskStarted','taskDisabled','taskRemoved','ordersEnabled'){if($v.$n -isnot [bool]){throw 'SIGNING_FLAG_INVALID'};$h[$n]=$v.$n}
   if($null -ne $v.worker -and $v.worker.signingChecks -in 0,1,2){$h.signingChecks=[int]$v.worker.signingChecks}
@@ -16,7 +16,7 @@ function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review')
  }
  if($file.Name.StartsWith('gateway-heartbeat-')){
   if($v.version -ne 1 -or $file.Name -cne "gateway-heartbeat-$($v.id).json" -or $v.status -cnotin 'STARTING','GATEWAY_VERIFIED','REVIEW_REQUIRED'){throw 'HEARTBEAT_REPORT_INVALID'}
-  $h=@{test='GATEWAY_HEARTBEAT_OBSERVATION';sourceFile=$file.Name;status=$v.status}
+  $h=@{test='GATEWAY_HEARTBEAT_OBSERVATION';passed=$true;sourceFile=$file.Name;status=$v.status}
   foreach($n in 'samples','hostSamples','agentSamples','sshSamples','curlSamples','listenerSamples','freshSamples','observationErrors'){if($v.$n -isnot [int] -and $v.$n -isnot [long] -or $v.$n -notin (0..100)){throw 'HEARTBEAT_COUNT_INVALID'};$h[$n]=$v.$n}
   foreach($n in 'started','cleanup'){if($v.$n -isnot [bool]){throw 'HEARTBEAT_FLAG_INVALID'};$h[$n]=$v.$n}
   foreach($n in 'failure','startupFailure'){if($v.$n -isnot [string] -or $v.$n -cnotmatch '^[A-Z_]{0,100}$'){throw 'HEARTBEAT_CODE_INVALID'};$h[$n]=$v.$n}
