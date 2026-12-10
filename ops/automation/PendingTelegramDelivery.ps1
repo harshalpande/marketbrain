@@ -1,4 +1,4 @@
-function Get-PendingTelegramDelivery([string]$BatchId) {
+function Get-PendingTelegramDelivery([string]$BatchId,[switch]$RequireLockedRoles) {
  if($BatchId -cnotmatch '^[a-f0-9]{32}$'){throw 'DELIVERY_BATCH_ID_INVALID'}
  $docker=@(Get-Command docker.exe -CommandType Application)[0].Source
  $engine=@('--host','npipe:////./pipe/docker_engine')
@@ -13,15 +13,18 @@ function Get-PendingTelegramDelivery([string]$BatchId) {
   $value=& $docker @engine exec $id printenv $key
   if($LASTEXITCODE -ne 0 -or $value -cne $expected){throw 'DELIVERY_DATABASE_TARGET_MISMATCH'}
  }
+ $roleCheck=if($RequireLockedRoles){"AND (SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN ('marketbrain_paper_review_writer','marketbrain-paper-publisher') AND NOT rolcanlogin)=2"}
  $sql=@"
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL row_security=off;
 SELECT k.name, p.id IS NOT NULL, coalesce(d.state,'ABSENT'), CASE WHEN p.receipt IS NULL THEN 'NONE'
  WHEN p.receipt::jsonb->>'proposalId'=p.id AND p.receipt::jsonb->>'actionExecutionEnabled'='false'
  THEN coalesce(p.receipt::jsonb->>'status','INVALID') ELSE 'INVALID' END
 FROM (VALUES ('ACCEPT',1),('REJECT',2),('EXPIRE',3)) k(name,n)
-LEFT JOIN public.paper_approval_proposal p ON p.id='PAYTM_TEST_${BatchId}_'||k.name AND p.portfolio_id=1
+LEFT JOIN public.paper_approval_proposal p ON p.id='PAYTM_TEST_${BatchId}_'||k.name
 LEFT JOIN public.paper_approval_delivery d ON d.proposal_id=p.id
 WHERE (SELECT oid FROM pg_database WHERE datname=current_database())=16389
+$roleCheck
 ORDER BY k.n;
 ROLLBACK;
 "@
