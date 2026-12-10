@@ -1,5 +1,6 @@
 # Fixed supervised gateway reproduction. No task registration, password, key or policy changes.
 function Invoke-SupervisedGatewayStartupProbe {
+ param([ValidateRange(60,120)][int]$WaitSeconds=60,[scriptblock]$ObserveSample)
  $r=@{test='SUPERVISED_GATEWAY_STARTUP';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;started=$false;cleanupPassed=$false;samples=@();failure=$null}
  $root='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
  $work='C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1'
@@ -41,11 +42,12 @@ function Invoke-SupervisedGatewayStartupProbe {
    $phase=if([string]$v.phase -cmatch '^[A-Z_]{1,60}$'){[string]$v.phase}else{'INVALID'}
    $fresh=($v.instanceId -cne $previous -and $v.instanceId -cmatch '^[a-f0-9]{32}$')
    $r.samples+=@{seconds=[math]::Round($watch.Elapsed.TotalSeconds,2);newInstance=$fresh;phase=$phase;sequence=[long]$v.sequence;taskState=[string]$t.State;taskResult=[long]$i.LastTaskResult}
+   if($ObserveSample){& $ObserveSample $r.samples[-1] $expected}
    if($fresh -and $phase -eq 'BLOCKED'){throw 'STARTUP_WORKER_BLOCKED'}
    if($fresh -and $phase -eq 'TRANSPORT_READY' -and $v.ordersEnabled -eq $false -and $v.brokerReady -eq $false -and $t.State -eq 'Running' -and @(Get-StartupListeners).Count -gt 0){
     if($null -ne $lastSequence -and $v.sequence -gt $lastSequence){$r.passed=$true;break};$lastSequence=$v.sequence
    }
-  }while($watch.Elapsed.TotalSeconds -lt 60)
+  }while($watch.Elapsed.TotalSeconds -lt $WaitSeconds)
   if(-not $r.passed){throw 'STARTUP_NO_FRESH_READY_HEARTBEAT'}
  }catch{$r.failure=if($_.Exception.Message -cmatch '^STARTUP_[A-Z_]+$'){$_.Exception.Message}else{'STARTUP_PROBE_FAILED'};$r.errorType=$_.Exception.GetBaseException().GetType().Name}
  finally{

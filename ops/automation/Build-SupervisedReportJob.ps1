@@ -11,7 +11,9 @@ $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedLifecycl
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../windows/PaytmQuoteBatch.ps1'))
 $probe+="`n"+([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../windows/PaytmQuoteMapping.ps1')) -replace '(?m)^#Requires[^\r\n]*','')
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedIdentityProbe.ps1'))
-$probe+="`n"+'$script:deployedQualitySource=@'+"'`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DeployedQuoteQualityProbe.java'))+"`n'@`n"
+$javaSource=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DeployedQuoteQualityProbe.java'))
+if($javaSource.Contains('"""')){throw 'REVIEW_JAVA_TEXT_BLOCK_INDENTATION'}
+$probe+="`n"+'$script:deployedQualitySource=@'+"'`n"+($javaSource -replace '(?m)^[ \t]+','')+"`n'@`n"
 $probe+=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedDeployedQualityProbe.ps1'))
 $fixtures=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../windows/TestPaytmQuoteBatch.ps1'))
 $fixtures=($fixtures -split '\r?\n'|Where-Object {$_ -notmatch '^#Requires|^\. |^Write-Host'}) -join "`n"
@@ -80,7 +82,7 @@ foreach($token in @($tokens|Sort-Object {$_.Extent.StartOffset} -Descending)){
  $offset=$token.Extent.StartOffset
  if($token.Kind -eq 'Comment' -and $token.Text -match '^# '){
   $source=$source.Remove($offset,$token.Extent.EndOffset-$offset)
- }elseif($token.Kind -eq 'Variable' -and $token.Extent.StartColumnNumber -gt 1){
+ }elseif($token.Kind -notin @('NewLine','EndOfInput','LineContinuation','Comment') -and $token.Extent.StartColumnNumber -gt 1){
   # Remove indentation only before a token at the start of a statement line.
   # Token offsets keep quoted text and embedded Java source byte-identical.
   $indent=$token.Extent.StartColumnNumber-1

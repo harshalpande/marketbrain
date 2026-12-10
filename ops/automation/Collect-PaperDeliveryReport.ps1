@@ -1,11 +1,19 @@
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
- $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-supervised-(login|deployment)-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
- if($files.Count -ne 1 -or !$files[0].Name.StartsWith('paper-')){return $null}
+ $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|(?:gateway-heartbeat|paytm-supervised-(login|deployment))-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+ if($files.Count -ne 1 -or $files[0].Name.StartsWith('paytm-')){return $null}
  $file=$files[0]
  if($file.Length -gt 2097152 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'DELIVERY_REPORT_FILE_REJECTED'}
  $bytes=[IO.File]::ReadAllBytes($file.FullName)
  if($bytes.Length -gt 2097152){throw 'DELIVERY_REPORT_FILE_REJECTED'}
  $v=[Text.Encoding]::UTF8.GetString($bytes)|ConvertFrom-Json
+ if($file.Name.StartsWith('gateway-heartbeat-')){
+  if($v.version -ne 1 -or $file.Name -cne "gateway-heartbeat-$($v.id).json" -or $v.status -cnotin 'STARTING','GATEWAY_VERIFIED','REVIEW_REQUIRED'){throw 'HEARTBEAT_REPORT_INVALID'}
+  $h=@{test='GATEWAY_HEARTBEAT_OBSERVATION';sourceFile=$file.Name;status=$v.status}
+  foreach($n in 'samples','hostSamples','agentSamples','sshSamples','curlSamples','listenerSamples','freshSamples','observationErrors'){if($v.$n -isnot [int] -and $v.$n -isnot [long] -or $v.$n -notin (0..100)){throw 'HEARTBEAT_COUNT_INVALID'};$h[$n]=$v.$n}
+  foreach($n in 'started','cleanup'){if($v.$n -isnot [bool]){throw 'HEARTBEAT_FLAG_INVALID'};$h[$n]=$v.$n}
+  foreach($n in 'failure','startupFailure'){if($v.$n -isnot [string] -or $v.$n -cnotmatch '^[A-Z_]{0,100}$'){throw 'HEARTBEAT_CODE_INVALID'};$h[$n]=$v.$n}
+  return $h
+ }
  if($file.Name.StartsWith('paper-publisher-')){return Get-PublisherCatalogProjection $v $bytes $file.Name}
  if($v.version -cne 'PAPER_DELIVERY_BUNDLE_V1' -or $v.runId -cnotmatch '^[a-f0-9]{32}$'){throw 'DELIVERY_REPORT_SCOPE_REJECTED'}
  $safe=[ordered]@{version=$v.version;runId=$v.runId;failurePresent=([bool]$v.failure)}
