@@ -9,7 +9,16 @@ $sid='S-1-5-21-111-222-333-1001';$run='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 $progress=@(Get-PaytmReadinessProgress)
 Check ($progress.Count -eq 6) 'six progress groups'
 Check ($progress[0].percent -eq 100 -and $progress[1].percent -eq 100 -and $progress[2].percent -eq 80) 'accepted evidence percentages through E285'
-Check (@($progress[3..5]|Where-Object {$_.percent -ne 0}).Count.Equals(0)) 'no speculative runtime credit'
+Check ($progress[3].percent -eq 100 -and $progress[4].percent -eq 100 -and $progress[5].percent -eq 0) 'file-backed G4 and G5 evidence and pending G6'
+$fixture=[IO.Path]::GetTempFileName()
+try{
+    $baseline=Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../docs/paytm-readiness-progress.json') -Raw|ConvertFrom-Json
+    foreach($badReference in @('docs/evidence/../other.json','docs/evidence/missing-fixture-928640.json',42)){
+        $baseline.groups[3].checkpoints[0].evidence=$badReference
+        [IO.File]::WriteAllText($fixture,($baseline|ConvertTo-Json -Depth 8))
+        Reject {Get-PaytmReadinessProgress -Path $fixture} 'invalid evidence reference'
+    }
+}finally{[IO.File]::Delete($fixture)}
 $inventory=[pscustomobject]@{elevated=$true;native64Bit=$true;toolsPresent=$true;agentImage='"C:\Windows\System32\OpenSSH\ssh-agent.exe"';agentStartName='LocalSystem';accountExists=$false;rootExists=$false;agentStatus='Stopped';agentStartType='Disabled';secondaryLogonStartType='Manual';agentControlError=0}
 Assert-PaytmAccountInventory $inventory Apply;$script:checks++
 foreach($field in @('elevated','native64Bit','toolsPresent')){$bad=$inventory.PSObject.Copy();$bad.$field=$false;Reject {Assert-PaytmAccountInventory $bad Apply} $field}

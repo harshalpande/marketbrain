@@ -118,7 +118,15 @@ function Get-PaytmReadinessProgress {
         foreach($checkpoint in $group.checkpoints){
             if($checkpoint.id -cnotmatch ('^'+$group.id+'\.[1-5]$') -or $checkpointIds.ContainsKey($checkpoint.id)){throw 'ACCOUNT_PROGRESS_CHECKPOINT_INVALID'}
             $checkpointIds[$checkpoint.id]=$true
-            if($null -ne $checkpoint.evidence){if($checkpoint.evidence -cnotmatch '^E\d+$'){throw 'ACCOUNT_PROGRESS_EVIDENCE_INVALID'};$accepted++}
+            $evidence=$checkpoint.evidence
+            if($null -eq $evidence){continue}
+            if($evidence -isnot [string]){throw 'ACCOUNT_PROGRESS_EVIDENCE_INVALID'}
+            if($evidence -cnotmatch '^E[0-9]+\z'){
+                if($evidence -cnotmatch '^docs/evidence/[a-z0-9][a-z0-9_-]*\.json\z'){throw 'ACCOUNT_PROGRESS_EVIDENCE_INVALID'}
+                $file=Join-Path $PSScriptRoot "../../$evidence"
+                if(-not (Test-Path -LiteralPath $file -PathType Leaf)){throw 'ACCOUNT_PROGRESS_EVIDENCE_FILE_MISSING'}
+            }
+            $accepted++
         }
         [pscustomobject]@{id=$group.id;name=$group.name;acceptedCheckpoints=$accepted;totalCheckpoints=5;percent=($accepted*20);baselineDate=$data.baselineDate}
     }
