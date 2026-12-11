@@ -11,6 +11,27 @@ import static in.marketbrain.paper.PaperAccountEngineering.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PaperAccountEngineeringTest {
+    @Test void lowPriceSingleShareRoundTripReconcilesFeesAndRepeatedFills() {
+        Account account = account();
+        for (Side side : List.of(Side.BUY, Side.SELL)) {
+            boolean buying = side == Side.BUY;
+            long price = buying ? 1181 : 1185;
+            String id = buying ? "paper-buy" : "paper-sell";
+            var approval = new Approval(id, id, "FIXTURE", side, 1, price, price, price, 2, T, T.plusSeconds(100));
+            var fill = new Fill(id + "-fill", id, 1, price, 2);
+            account.approve(approval, quote(price), permit(approval));
+            if (buying) assertEquals(1183, account.view().reservedCashPaise());
+            else assertEquals(1L, account.view().reservedShares().get("FIXTURE"));
+            account.fill(fill, quote(price), permit(approval));
+            var afterFill = account.audit();
+            account.fill(fill, quote(price), permit(approval));
+            assertEquals(afterFill, account.audit());
+            assertEquals(buying ? 1L : 0L, account.view().holdings().get("FIXTURE"));
+            assertEquals(buying ? INITIAL_CASH_PAISE - 1183 : INITIAL_CASH_PAISE, account.view().cashPaise());
+            assertEquals(0L, account.view().reservedCashPaise());
+        }
+        assertEquals(2, account.audit().syntheticFillCount());
+    }
     @Test void allFixedChecksPassWithoutRuntimeActivation() {
         var result = runSuite();
         assertEquals("ENGINEERING_CHECKS_PASSED", result.get("status"));
