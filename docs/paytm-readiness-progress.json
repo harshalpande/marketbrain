@@ -262,7 +262,7 @@
         {
           "id": "G6.4",
           "goal": "Duplicate/replayed actions cannot duplicate outcomes",
-          "evidence": null
+          "evidence": "docs/evidence/paytm-telegram-replay-20261211.json"
         },
         {
           "id": "G6.5",

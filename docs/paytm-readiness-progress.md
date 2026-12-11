@@ -1,6 +1,6 @@
 # Paytm readiness: evidence-based group percentages
 
-**11 December 2026.** G1 100%, G2 100%, G3 80%, G4 100%, G5 100%, G6 80%. Overall 28/30 (93.3%). G3.5 unattended clock/health lifecycle and G6.4 owner Telegram replay are open. [Runtime evidence](evidence/paytm-telegram-review-20261211.json).
+**11 December 2026.** G6 is complete. The supervised Telegram replay returned the original receipt and preserved the ledger. G1, G2, G4, G5 and G6 are 100%. G3 is 80%, with unattended clock and health verification across restart and sign-out pending. Overall Paytm readiness is 29/30 (96.7%). [Replay evidence](evidence/paytm-telegram-replay-20261211.json).
 
 **23 November 2026 - automated identity/boundary batch accepted:** Queue 4bff954f-f90e-4965-b7db-437a6f5d9526 completed in 12.810s. All seven deployed HTTP denials and eight synthetic PowerShell quote-validator fixtures passed. Public Paytm master maps RELIANCE to NSE EQ security2885; saved local instrument1202/INE002A01018 matches symbol in snapshot2026-09-02. Full identity remains pending: no current-membership or provider-ISIN claim. Local HTTP integration suite has47 tests, provider responses simulated. No broker login, gateway changes, database writes or orders. G5 remains40%, total21/30=70%. [Spare evidence](evidence/paytm-identity-boundary-spare-20261123.json).
 
