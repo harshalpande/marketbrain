@@ -85,7 +85,7 @@ if($Mode -eq 'Observe'){
 '@
 $source=$source.Replace("`$ErrorActionPreference='Stop'","`$ErrorActionPreference='Stop'"+"`n"+$insertion)
 $source=$source.Replace('$result.report=$safe;$result.sourceFile=$file.Name',
- '$result.report=$safe;$result.sourceFile=$file.Name'+"`n"+' if($result.blockedRunId){$result.pendingDeliveries=@(Get-PendingTelegramDelivery $safe.runId)}')
+ '$result.report=$safe;$result.sourceFile=$file.Name'+"`n"+' if($result.blockedRunId -or $safe.failure -ceq "SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE"){$result.pendingDeliveries=@(Get-PendingTelegramDelivery $safe.runId)}')
 $target=Join-Path $PSScriptRoot 'jobs/PaytmDenialRecovery.ps1'
 $source=$source.Replace("`r`n","`n")
 # Omit standalone explanatory comments from the transport artifact only. Parser tokens preserve
