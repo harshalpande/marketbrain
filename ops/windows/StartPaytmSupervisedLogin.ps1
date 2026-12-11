@@ -9,6 +9,7 @@
  [switch]$TestTransportFailure,
  [switch]$BindReviewIdentity,
  [switch]$TestTelegramReview,
+ [switch]$ResumeTelegramExpiry,
  [ValidatePattern('^[A-Z0-9][A-Z0-9&-]{0,29}$')][string]$QuoteSymbol,
  [ValidateRange(1,99999999)][int]$QuoteSecurityId=3456,
  [string]$ClockKeyPath,
@@ -53,6 +54,7 @@ function Invoke-LocalSupervised([string]$Command,$Body=$null) {
 }
 try {
  Save-SupervisedReport
+ if($ResumeTelegramExpiry -and ($TestTelegramReview -or $TestQuotes -or $TestCallbackReplay -or $TestSessionRestart -or $TestSessionExpiry -or $TestTransportFailure -or $BindReviewIdentity -or $QuoteSymbol)){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'}
  if($TestTelegramReview){
   if($TestCallbackReplay -or ($QuoteSymbol -and $QuoteSymbol -cne 'RELIANCE')){throw 'SUPERVISED_TELEGRAM_ARGUMENT_CONFLICT'}
   $TestQuotes=$true;$RequireFreshQuotes=$true;$BindReviewIdentity=$true;$QuoteSymbol='RELIANCE'
@@ -200,6 +202,12 @@ try {
   $report.stage='TELEGRAM_REVIEW';$report.status='TELEGRAM_REVIEW_IN_PROGRESS';Save-SupervisedReport
   & "$PSScriptRoot/InvokePaperTelegramBatch.ps1" -BatchId $id -Report $report -Checkpoint {Save-SupervisedReport}
   $report.status='SUPERVISED_TELEGRAM_THREE_RECEIPTS_VERIFIED';Save-SupervisedReport
+ }
+ if($ResumeTelegramExpiry){
+  $report.stage='TELEGRAM_REVIEW';$report.status='TELEGRAM_EXPIRY_RECOVERY_IN_PROGRESS'
+  $report.recoveryBatchId='d842f865078146839d9206da1a15f76d';Save-SupervisedReport
+  & "$PSScriptRoot/InvokePaperTelegramBatch.ps1" -BatchId $report.recoveryBatchId -Report $report -Checkpoint {Save-SupervisedReport} -ResumeExpiry
+  $report.status='SUPERVISED_TELEGRAM_EXPIRY_RECOVERY_VERIFIED';Save-SupervisedReport
  }
  if($TestTransportFailure){
   $report.stage='TRANSPORT_FAILURE';Save-SupervisedReport

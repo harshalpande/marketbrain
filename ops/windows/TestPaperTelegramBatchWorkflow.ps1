@@ -13,19 +13,21 @@ $gate=$fixtureGuard
 function Db($sql){
  if($sql -match 'SELECT to_char'){return '2026-12-09 08:00:00.123456+00'}
  if($sql -match "SELECT 'OPEN'"){
+  if($ResumeExpiry -and $sql.Contains('ALTER ROLE "marketbrain-paper-publisher" LOGIN')){throw 'Publisher opened during recovery'}
   if(!$sql.Contains($gate) -or !$sql.Contains('DO $lease$') -or !$sql.Contains('COMMIT;')){throw 'Fixture SQL scope'}
   $trace.Add('OPEN');if($scenario -eq 'open-uncertain'){throw 'Lost acknowledgement'};return 'OPEN'
  }
  if($sql -match "SELECT 'CLOSED'"){$trace.Add('READBACK');return 'CLOSED'}
  if($sql -match 'Lease ownership uncertain'){$trace.Add('REVOKE');if($scenario -eq 'revoke-failure'){throw 'Simulated failure'};return ''}
+ if($sql -like 'SELECT count(*) FROM public.paper_approval_delivery*'){return '1'}
  throw 'Unexpected SQL'
 }
-function Ledger {if($scenario -eq 'ledger-change' -and $published){return 'different'};return 'baseline'}
+function Ledger {if(($scenario -eq 'ledger-change' -and $published) -or ($scenario -eq 'expiry-ledger-change' -and $dbAttempt)){return 'different'};return 'baseline'}
 function Control($command,$suffix,$expected,$bytes){
  $trace.Add("$command/$suffix")
  if($command -eq 'PUBLISH' -and $scenario -eq 'unknown-send'){throw 'Uncertain acknowledgement'}
 }
-function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE='EXPIRED'}}
+function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE=if($ResumeExpiry -and !$dbAttempt){'PENDING'}else{'EXPIRED'}}}
 try{
 '@
 $body=[scriptblock]::Create($fixture+"`n"+$source.Substring($run))
@@ -46,6 +48,28 @@ foreach($scenario in 'ok','open-uncertain','unknown-send','stale','ledger-change
  }finally{if([IO.File]::Exists($fixtureMarker)){[IO.File]::Delete($fixtureMarker)}}
 }
 Write-Host 'PASS: six paper Telegram batch workflow scenarios.'
+
+$ResumeExpiry=$true
+$review=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('mb-expiry-'+[guid]::NewGuid().ToString('N')))).FullName
+$BatchId='d842f865078146839d9206da1a15f76d'
+$fixtureMarker=Join-Path $review 'telegram-review.pending'
+$archive=Join-Path $review "telegram-review-$BatchId.reconciled"
+$original=Join-Path $review "paytm-supervised-login-$BatchId.json"
+$markerCheck=$source.IndexOf('function Assert-RecoveryMarker')
+. ([scriptblock]::Create($source.Substring($markerCheck,$entry-$markerCheck)))
+$oldDeadline='2026-12-11 07:00:00.000001+00'
+try{
+ [IO.File]::WriteAllText($original,(@{runId=$BatchId;failure='SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE';telegramReceipts=@('ACCEPTED_EXECUTION_BLOCKED','REJECTED','PENDING');telegramLeaseDeadline=$oldDeadline}|ConvertTo-Json))
+ foreach($scenario in 'marker-drift','expiry-ledger-change','resume'){
+  $Report=@{cleanup=@()};$trace=[Collections.Generic.List[string]]::new()
+  [IO.File]::WriteAllText($fixtureMarker,$(if($scenario -eq 'marker-drift'){'wrong'}else{"$BatchId $oldDeadline"}))
+  $failed=$false;try{& $body}catch{$failed=$true}
+  if($failed -ne ($scenario -ne 'resume') -or $trace.Contains('PUBLISH/--operator') -or $trace.Contains('UNLOCK/--publisher')){throw 'RECOVERY_SCOPE_FAILED'}
+  if($trace.Contains('OPEN') -ne ($scenario -ne 'marker-drift') -or (Test-Path $archive) -ne ($scenario -eq 'resume')){throw 'RECOVERY_ARCHIVE_FAILED'}
+  if($scenario -eq 'resume' -and ($Report.applicationState -cne 'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED' -or !$trace.Contains('READBACK'))){throw 'RECOVERY_EVIDENCE_FAILED'}
+ }
+}finally{foreach($path in $archive,$fixtureMarker,$original){[IO.File]::Delete($path)};[IO.Directory]::Delete($review)}
+Write-Host 'PASS: marker mismatch, changed ledger and writer-only expiry recovery.'
 
 # Exercise the real control parser with the nonzero exit used by the Java client.
 . "$PSScriptRoot/PaperRuntimeReview.ps1"

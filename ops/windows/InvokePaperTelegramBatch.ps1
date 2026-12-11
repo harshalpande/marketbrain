@@ -2,9 +2,11 @@
 [CmdletBinding()]param(
  [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$BatchId,
  [Parameter(Mandatory)][Collections.IDictionary]$Report,
- [Parameter(Mandatory)][scriptblock]$Checkpoint)
+ [Parameter(Mandatory)][scriptblock]$Checkpoint,[switch]$ResumeExpiry)
 $ErrorActionPreference='Stop'
-if($Report.runId -cne $BatchId -or $Report.status -cne 'TELEGRAM_REVIEW_IN_PROGRESS' -or
+if($ResumeExpiry){
+ if($BatchId -cne 'd842f865078146839d9206da1a15f76d' -or $Report.recoveryBatchId -cne $BatchId -or $Report.status -cne 'TELEGRAM_EXPIRY_RECOVERY_IN_PROGRESS' -or $Report.readAccessVerified -ne $true -or $Report.ordersEnabled -isnot [bool] -or $Report.ordersEnabled){throw 'SUPERVISED_EXPIRY_SCOPE_INVALID'}
+}elseif($Report.runId -cne $BatchId -or $Report.status -cne 'TELEGRAM_REVIEW_IN_PROGRESS' -or
    $Report.ordersEnabled -isnot [bool] -or $Report.ordersEnabled -or
    $Report.quoteBatch.passed -ne $true -or $Report.identityBinding.status -cne 'IDENTITY_BOUND_FRESH_QUOTE' -or
    $Report.identityBinding.identity.symbol -cne 'RELIANCE'){
@@ -76,6 +78,10 @@ LEFT JOIN public.paper_approval_delivery d ON d.proposal_id=p.id
 CROSS JOIN LATERAL (SELECT p.receipt::jsonb AS r) parsed;
 "@ | ConvertFrom-Json
 }
+function Assert-RecoveryMarker {
+ $source=Get-Content -LiteralPath (Join-Path $review "paytm-supervised-login-$BatchId.json") -Raw|ConvertFrom-Json
+ if($source.runId -cne $BatchId -or $source.failure -cne 'SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE' -or ($source.telegramReceipts -join '/') -cne 'ACCEPTED_EXECUTION_BLOCKED/REJECTED/PENDING' -or $source.telegramLeaseDeadline -cnotmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+00$' -or [IO.File]::ReadAllText($marker) -cne "$BatchId $($source.telegramLeaseDeadline)"){throw 'SUPERVISED_EXPIRY_MARKER_MISMATCH'}
+}
 try{
  $psql=(Get-Item -LiteralPath 'C:\Program Files\PostgreSQL\18\bin\psql.exe').FullName
  $docker=@(Get-Command docker.exe -CommandType Application)[0].Source
@@ -108,31 +114,46 @@ try{
  $deadline=Db "SELECT to_char((clock_timestamp()+interval '5 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS.US')||'+00';"
  if($deadline -cnotmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+00$'){throw 'SUPERVISED_TELEGRAM_DEADLINE_INVALID'}
  $before=Ledger
+ if($ResumeExpiry){
+  Assert-RecoveryMarker
+  $prior=Get-Receipts
+  if($prior.ACCEPT -cne 'ACCEPTED_EXECUTION_BLOCKED' -or $prior.REJECT -cne 'REJECTED' -or $prior.EXPIRE -cnotin 'PENDING','EXPIRED'){throw 'SUPERVISED_EXPIRY_RECEIPT_MISMATCH'}
+  $sent=Db "SELECT count(*) FROM public.paper_approval_delivery d JOIN public.paper_approval_proposal p ON d.proposal_id=p.id WHERE p.id='PAYTM_TEST_${BatchId}_EXPIRE' AND p.portfolio_id=1 AND d.state='SENT' AND (p.payload::jsonb->'terms'->>'expiresAt')::timestamptz < clock_timestamp();"
+  if($sent -cne '1'){throw 'SUPERVISED_EXPIRY_DELIVERY_MISMATCH'}
+ }else{
  $markerStream=[IO.File]::Open($marker,'CreateNew','Write','None')
  try{$markerCreated=$true;$data=[Text.Encoding]::ASCII.GetBytes("$BatchId $deadline");$markerStream.Write($data,0,$data.Length);$markerStream.Flush($true)}finally{$markerStream.Dispose()}
+ }
  $Report.telegramLeaseDeadline=$deadline
  & $Checkpoint
  $roleMatch="(rolname='$($roles[0])' AND encode(sha256(convert_to(rolpassword,'UTF8')),'hex')='$($hashes[0])') OR (rolname='$($roles[1])' AND encode(sha256(convert_to(rolpassword,'UTF8')),'hex')='$($hashes[1])')"
+ $publisherLogin=if(!$ResumeExpiry){"ALTER ROLE `"marketbrain-paper-publisher`" LOGIN VALID UNTIL '$deadline';"}
  $open=@"
 DO `$lease`$ BEGIN
  IF (SELECT count(*) FROM pg_authid WHERE $roleMatch)<>2 OR '$deadline'::timestamptz-clock_timestamp() NOT BETWEEN interval '4 minutes' AND interval '5 minutes' THEN RAISE EXCEPTION 'Window identity drift'; END IF;
  ALTER ROLE marketbrain_paper_review_writer LOGIN VALID UNTIL '$deadline';
- ALTER ROLE "marketbrain-paper-publisher" LOGIN VALID UNTIL '$deadline';
+ $publisherLogin
 END `$lease`$;
 COMMIT;
 SELECT 'OPEN';
 "@
  $dbAttempt=$true
  if((Db ($gate+[Environment]::NewLine+$open)) -cne 'OPEN'){throw 'SUPERVISED_TELEGRAM_LEASE_UNCERTAIN'}
- foreach($i in 0,1){
+ $unlockRoles=if($ResumeExpiry){0}else{0,1}
+ foreach($i in $unlockRoles){
   $suffix=if($i -eq 1){'--publisher'}else{''}
   $attempted+=@($i);Control UNLOCK $suffix UNLOCKED $keys[$i]
  }
+ if($ResumeExpiry){
+  Control CHECK '--operator' LOCKED
+  if($prior.EXPIRE -ceq 'PENDING'){Write-Host 'NOW tap REJECT once on the original EXPIRE message from batch d842f865078146839d9206da1a15f76d. Waiting up to 165 seconds.'}
+ }else{
  Control CHECK '--operator' UNLOCKED
  Write-Host 'Open your private Telegram chat. Tap ACCEPT on the ACCEPT message and REJECT on the REJECT message immediately. Leave EXPIRE untouched until prompted.'
  $published=$true
  Control PUBLISH '--operator' THREE_SENT
- $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=$false
+ }
+ $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=[bool]$ResumeExpiry
  do{
   $receipts=Get-Receipts
   $states=@($receipts.ACCEPT,$receipts.REJECT,$receipts.EXPIRE)
@@ -153,7 +174,7 @@ SELECT 'OPEN';
  }while($watch.Elapsed.TotalSeconds -lt 165)
  if($receipts.ACCEPT -cne 'ACCEPTED_EXECUTION_BLOCKED' -or $receipts.REJECT -cne 'REJECTED' -or $receipts.EXPIRE -cne 'EXPIRED'){throw 'SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE'}
  if((Ledger) -cne $before){throw 'SUPERVISED_TELEGRAM_LEDGER_CHANGED'}
- $Report.applicationState='ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED';$verified=$true
+ $Report.applicationState=if($ResumeExpiry){'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED'}else{'ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED'};$verified=$true
 }finally{
  foreach($i in $attempted){
   $suffix=if($i -eq 1){'--publisher'}else{''}
@@ -185,5 +206,6 @@ COMMIT;
  if(!$cleanupOK){$Report.cleanup+='TELEGRAM_CLEANUP_FAILED';throw 'SUPERVISED_TELEGRAM_CLEANUP_FAILED'}
  if($dbAttempt){$Report.cleanup+='TELEGRAM_CONTROLS_AND_ROLES_LOCKED'}
  if($verified){& $Checkpoint}
+ if($verified -and $ResumeExpiry){Assert-RecoveryMarker;[IO.File]::Move($marker,(Join-Path $review "telegram-review-$BatchId.reconciled"),$false)}
  if($markerCreated -and (!$published -or $verified)){[IO.File]::Delete($marker)}
 }
