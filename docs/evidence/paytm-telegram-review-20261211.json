@@ -1,0 +1,197 @@
+{
+    "date":  "2026-12-11",
+    "accepted":  [
+                     "G6.1",
+                     "G6.2",
+                     "G6.3",
+                     "G6.5"
+                 ],
+    "pending":  "G6.4 owner Telegram replay",
+    "coverage":  "Live private-chat receipts across two sessions. Ledger comparison during recovery plus independent revision-zero readback. Controlled stale/zone inputs and unauthorized identities on spare in isolated fixtures.",
+    "jobs":  [
+                 {
+                     "job":  "00bc6ad4-b081-4b55-ad0b-b1099c07dd20",
+                     "revision":  "3a0b5d64792fd91ccfab104b7e24bb8f1a5f48a7",
+                     "evidence":  {
+                                      "version":  1,
+                                      "test":  "SUPERVISED_LOGIN_REPORT_COLLECTION",
+                                      "passed":  true,
+                                      "ordersEnabled":  false,
+                                      "failure":  null,
+                                      "report":  {
+                                                     "runId":  "d8e004f155ed4323a586e30f4ac22373",
+                                                     "ordersEnabled":  false,
+                                                     "telegramReceipts":  [
+                                                                              "ACCEPTED_EXECUTION_BLOCKED",
+                                                                              "REJECTED",
+                                                                              "EXPIRED"
+                                                                          ],
+                                                     "status":  "SUPERVISED_TELEGRAM_EXPIRY_RECOVERY_VERIFIED",
+                                                     "stage":  "TELEGRAM_REVIEW",
+                                                     "failure":  "",
+                                                     "providerFailure":  "NONE",
+                                                     "clockSource":  "VPS_ANCHORED_MONOTONIC",
+                                                     "applicationState":  "EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED",
+                                                     "readAccessVerified":  true,
+                                                     "quotesTested":  false,
+                                                     "windowsClockGate":  false,
+                                                     "vpsAccuracyAssumed":  true,
+                                                     "cleanup":  [
+                                                                     "TELEGRAM_CONTROLS_AND_ROLES_LOCKED",
+                                                                     "APPLICATION_LOCKED",
+                                                                     "GATEWAY_STOPPED_DISABLED"
+                                                                 ],
+                                                     "elapsedSeconds":  163.0838759,
+                                                     "gatewayStartup":  {
+                                                                            "ready":  true,
+                                                                            "samples":  [
+                                                                                            {
+                                                                                                "taskResult":  267009,
+                                                                                                "sequence":  79,
+                                                                                                "phase":  "TRANSPORT_READY",
+                                                                                                "newInstance":  false,
+                                                                                                "seconds":  2.93,
+                                                                                                "taskState":  "Running"
+                                                                                            },
+                                                                                            {
+                                                                                                "taskResult":  267009,
+                                                                                                "sequence":  79,
+                                                                                                "phase":  "TRANSPORT_READY",
+                                                                                                "newInstance":  false,
+                                                                                                "seconds":  5.64,
+                                                                                                "taskState":  "Running"
+                                                                                            },
+                                                                                            {
+                                                                                                "taskResult":  267009,
+                                                                                                "sequence":  79,
+                                                                                                "phase":  "TRANSPORT_READY",
+                                                                                                "newInstance":  false,
+                                                                                                "seconds":  8.57,
+                                                                                                "taskState":  "Running"
+                                                                                            },
+                                                                                            {
+                                                                                                "taskResult":  267009,
+                                                                                                "sequence":  79,
+                                                                                                "phase":  "TRANSPORT_READY",
+                                                                                                "newInstance":  false,
+                                                                                                "seconds":  11.54,
+                                                                                                "taskState":  "Running"
+                                                                                            },
+                                                                                            {
+                                                                                                "taskResult":  267009,
+                                                                                                "sequence":  1,
+                                                                                                "phase":  "CONNECTING",
+                                                                                                "newInstance":  true,
+                                                                                                "seconds":  14.19,
+                                                                                                "taskState":  "Running"
+                                                                                            },
+                                                                                            {
+                                                                                                "taskResult":  267009,
+                                                                                                "sequence":  2,
+                                                                                                "phase":  "TRANSPORT_READY",
+                                                                                                "newInstance":  true,
+                                                                                                "seconds":  16.9,
+                                                                                                "taskState":  "Running"
+                                                                                            }
+                                                                                        ]
+                                                                        }
+                                                 },
+                                      "sourceFile":  "paytm-supervised-login-d8e004f155ed4323a586e30f4ac22373.json",
+                                      "pendingDeliveries":  [
+                                                                {
+                                                                    "proposalPresent":  true,
+                                                                    "name":  "ACCEPT",
+                                                                    "receipt":  "ACCEPTED_EXECUTION_BLOCKED",
+                                                                    "delivery":  "SENT"
+                                                                },
+                                                                {
+                                                                    "proposalPresent":  true,
+                                                                    "name":  "REJECT",
+                                                                    "receipt":  "REJECTED",
+                                                                    "delivery":  "SENT"
+                                                                },
+                                                                {
+                                                                    "proposalPresent":  true,
+                                                                    "name":  "EXPIRE",
+                                                                    "receipt":  "EXPIRED",
+                                                                    "delivery":  "SENT"
+                                                                }
+                                                            ],
+                                      "status":  "REPORT_COLLECTED_NOT_AUTOMATICALLY_ACCEPTED"
+                                  }
+                 },
+                 {
+                     "job":  "795fd442-6f88-4045-96db-fd0d68e59da1",
+                     "revision":  "5be1bbb91bd0d0a66f231617ac536dc4db387828",
+                     "evidence":  {
+                                      "ordersEnabled":  false,
+                                      "fills":  0,
+                                      "policyCases":  [
+                                                          "valid",
+                                                          "stale",
+                                                          "zone",
+                                                          "expiry"
+                                                      ],
+                                      "passed":  true,
+                                      "test":  "PAPER_RECEIPTS_LEDGER_AND_POLICY",
+                                      "ledgerRevision":  0,
+                                      "rolesLocked":  true,
+                                      "orders":  0,
+                                      "reservedCash":  0,
+                                      "receipts":  [
+                                                       {
+                                                           "receipt":  "ACCEPTED_EXECUTION_BLOCKED",
+                                                           "proposalPresent":  true,
+                                                           "delivery":  "SENT",
+                                                           "name":  "ACCEPT"
+                                                       },
+                                                       {
+                                                           "receipt":  "REJECTED",
+                                                           "proposalPresent":  true,
+                                                           "delivery":  "SENT",
+                                                           "name":  "REJECT"
+                                                       },
+                                                       {
+                                                           "receipt":  "EXPIRED",
+                                                           "proposalPresent":  true,
+                                                           "delivery":  "SENT",
+                                                           "name":  "EXPIRE"
+                                                       }
+                                                   ],
+                                      "image":  "sha256:e632a1c75be63fbf5a3c7ec1352ab40a461e2e84f6897b0a7c80967e9470306c"
+                                  }
+                 },
+                 {
+                     "job":  "56c6a0c8-7e0e-41c1-8208-a5fdd0395f67",
+                     "revision":  "9cfefcc3c4c4a1b128b54175b1124f474da76ef2",
+                     "evidence":  {
+                                      "passed":  true,
+                                      "test":  "ISOLATED_PAPER_CALLBACKS",
+                                      "recover":  [
+                                                      "fresh_process_replays_saved_receipt_without_quote",
+                                                      "fresh_process_reject_works_with_restricted_login",
+                                                      "restart_cash_revision_and_orders_unchanged"
+                                                  ],
+                                      "prepare":  [
+                                                      "install_fixture_and_authenticate_real_connector",
+                                                      "accept_callback_records_without_execution",
+                                                      "reject_callback_skips_quote",
+                                                      "duplicate_callback_reuses_receipt",
+                                                      "opposing_action_cannot_replace_receipt",
+                                                      "group_and_malformed_callbacks_stop_before_credential_read",
+                                                      "wrong_user_and_unknown_token_cannot_record",
+                                                      "expired_callback_cannot_accept",
+                                                      "unavailable_quote_blocks_accept",
+                                                      "credential_rotation_is_read_on_next_connection",
+                                                      "nologin_revocation_prevents_callback_and_preserves_pending",
+                                                      "unsafe_role_attributes_block_connector",
+                                                      "money_secret_and_ddl_operations_are_denied",
+                                                      "concurrent_callbacks_have_one_terminal_receipt",
+                                                      "cash_revision_and_orders_unchanged"
+                                                  ],
+                                      "ordersEnabled":  false,
+                                      "cleanupVerified":  true
+                                  }
+                 }
+             ]
+}

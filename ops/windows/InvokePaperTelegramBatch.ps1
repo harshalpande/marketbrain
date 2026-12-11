@@ -2,7 +2,7 @@
 [CmdletBinding()]param(
  [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$BatchId,
  [Parameter(Mandatory)][Collections.IDictionary]$Report,
- [Parameter(Mandatory)][scriptblock]$Checkpoint,[switch]$ResumeExpiry)
+ [Parameter(Mandatory)][scriptblock]$Checkpoint,[switch]$ResumeExpiry,[switch]$Replay)
 $ErrorActionPreference='Stop'
 if($ResumeExpiry){
  if($BatchId -cne 'd842f865078146839d9206da1a15f76d' -or $Report.recoveryBatchId -cne $BatchId -or $Report.status -cne 'TELEGRAM_EXPIRY_RECOVERY_IN_PROGRESS' -or $Report.readAccessVerified -ne $true -or $Report.ordersEnabled -isnot [bool] -or $Report.ordersEnabled){throw 'SUPERVISED_EXPIRY_SCOPE_INVALID'}
@@ -17,6 +17,10 @@ if($ResumeExpiry){
 $repo=(Resolve-Path "$PSScriptRoot/../..").Path
 $review='C:\MarketBrainData\Review'
 $marker=Join-Path $review 'telegram-review.pending'
+if($Replay){
+ if(!$ResumeExpiry -or (Test-Path -LiteralPath $marker)){throw 'SUPERVISED_REPLAY_SCOPE_INVALID'}
+ $marker=Join-Path $review "telegram-review-$BatchId.reconciled"
+}
 $gate=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PaperReviewWindowGuard.sql'))
 $roles=@('marketbrain_paper_review_writer','marketbrain-paper-publisher')
 $folders=@('PaperReviewWriter','PaperPublisher')
@@ -43,6 +47,9 @@ function LocalDocker([string[]]$commands,[byte[]]$bytes=$null,[switch]$Publishin
   }
   throw 'SUPERVISED_TELEGRAM_CONTROL_FAILED'
  }
+ if($commands[0] -ceq 'logs'){
+  return (($result.stdout + [Environment]::NewLine + $result.stderr) -cmatch '(?m)PAPER_EXPIRED_FIXTURE_RECEIPT_REPLAYED\s*$')
+ }
  return $result.stdout.Trim()
 }
 function Control($command,$suffix,$expected,[byte[]]$bytes=$null){
@@ -66,6 +73,7 @@ WHERE p.id=1 AND p.active AND p.execution_mode='PAPER';
  return $row
 }
 function Send-ExpiryReminder {
+ $receiptCondition=if($Replay){"p.receipt::jsonb->>'status'='EXPIRED'"}else{'p.receipt IS NULL'}
  $Report.applicationState='EXPIRY_REMINDER_LOOKUP';& $Checkpoint
  $row=Db @"
 SELECT jsonb_build_object('proposal',p.id,'sealed',d.encrypted_tokens,'rejectHash',t.token_hash,'chat',b.telegram_chat_id)
@@ -74,7 +82,7 @@ JOIN public.paper_approval_delivery d ON d.proposal_id=p.id AND d.state='SENT'
 JOIN public.paper_approval_token t ON t.proposal_id=p.id AND t.action='REJECT'
 JOIN public.telegram_binding b ON b.binding_key='PRIMARY' AND b.active
  AND b.telegram_chat_id=(p.payload::jsonb->>'chatId')::bigint AND b.telegram_user_id=(p.payload::jsonb->>'userId')::bigint
-WHERE p.id='PAYTM_TEST_${BatchId}_EXPIRE' AND p.portfolio_id=1 AND p.receipt IS NULL
+WHERE p.id='PAYTM_TEST_${BatchId}_EXPIRE' AND p.portfolio_id=1 AND $receiptCondition
  AND p.payload::jsonb->>'policyId'='PAPER_PAYTM_TEST_100S_V1'
  AND (p.payload::jsonb->'terms'->>'expiresAt')::timestamptz < clock_timestamp();
 "@
@@ -149,6 +157,7 @@ try{
  if($ResumeExpiry){
   Assert-RecoveryMarker
   $prior=Get-Receipts
+  if($Replay -and $prior.EXPIRE -cne 'EXPIRED'){throw 'SUPERVISED_REPLAY_RECEIPT_MISSING'}
   if($prior.ACCEPT -cne 'ACCEPTED_EXECUTION_BLOCKED' -or $prior.REJECT -cne 'REJECTED' -or $prior.EXPIRE -cnotin 'PENDING','EXPIRED'){throw 'SUPERVISED_EXPIRY_RECEIPT_MISMATCH'}
   $sent=Db "SELECT count(*) FROM public.paper_approval_delivery d JOIN public.paper_approval_proposal p ON d.proposal_id=p.id WHERE p.id='PAYTM_TEST_${BatchId}_EXPIRE' AND p.portfolio_id=1 AND d.state='SENT' AND (p.payload::jsonb->'terms'->>'expiresAt')::timestamptz < clock_timestamp();"
   if($sent -cne '1'){throw 'SUPERVISED_EXPIRY_DELIVERY_MISMATCH'}
@@ -178,7 +187,14 @@ SELECT 'OPEN';
  }
  if($ResumeExpiry){
   Control CHECK '--operator' LOCKED
-  if($prior.EXPIRE -ceq 'PENDING'){
+  if($Replay -or $prior.EXPIRE -ceq 'PENDING'){
+   if($Replay){
+    $stampSql="SELECT encode(sha256(convert_to(receipt||':'||callback_id||':'||decided_token,'UTF8')),'hex') FROM public.paper_approval_proposal WHERE id='PAYTM_TEST_${BatchId}_EXPIRE';"
+    $stamp=Db $stampSql
+    if($stamp -cnotmatch '^[a-f0-9]{64}$'){throw 'SUPERVISED_REPLAY_RECEIPT_MISSING'}
+    $since=LocalDocker @('exec',$container,'date','-u','+%Y-%m-%dT%H:%M:%S.%NZ')
+    if($since -cnotmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{9}Z$'){throw 'SUPERVISED_REPLAY_CLOCK_INVALID'}
+   }
    $cursorAtPrompt=Db "SELECT next_update_offset FROM public.telegram_poll_cursor WHERE cursor_key='PRIMARY';"
    if($cursorAtPrompt -cnotmatch '^\d+$'){throw 'SUPERVISED_EXPIRY_CURSOR_UNAVAILABLE'}
    Send-ExpiryReminder
@@ -190,7 +206,7 @@ SELECT 'OPEN';
  $published=$true
  Control PUBLISH '--operator' THREE_SENT
  }
- $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=[bool]$ResumeExpiry;$nextNotice=15
+ $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=[bool]$ResumeExpiry;$nextNotice=15;$replayObserved=$false
  do{
   $receipts=Get-Receipts
   $states=@($receipts.ACCEPT,$receipts.REJECT,$receipts.EXPIRE)
@@ -204,7 +220,13 @@ SELECT 'OPEN';
     throw 'SUPERVISED_TELEGRAM_DECISION_REVIEW_REQUIRED'
    }
   }
-  if($receipts.ACCEPT -ne 'PENDING' -and $receipts.REJECT -ne 'PENDING' -and $receipts.EXPIRE -ne 'PENDING'){break}
+  if($Replay){
+   $observed=LocalDocker @('logs','--since',$since,'--tail','500',$container)
+   if($observed -is [bool] -and $observed){
+    if((Db $stampSql) -cne $stamp){throw 'SUPERVISED_REPLAY_RECEIPT_CHANGED'}
+    $replayObserved=$true;break
+   }
+  }elseif($receipts.ACCEPT -ne 'PENDING' -and $receipts.REJECT -ne 'PENDING' -and $receipts.EXPIRE -ne 'PENDING'){break}
   if(!$prompted -and $watch.Elapsed.TotalSeconds -ge 102){Write-Host 'Now tap REJECT on the EXPIRE message to record the expired decision.';$prompted=$true}
   if($ResumeExpiry -and $watch.Elapsed.TotalSeconds -ge $nextNotice){
    Write-Host ("Waiting for EXPIRED receipt: {0}s remaining." -f [Math]::Max(0,165-[int]$watch.Elapsed.TotalSeconds))
@@ -213,6 +235,7 @@ SELECT 'OPEN';
   Write-Progress -Activity 'Telegram paper review' -Status "$($receipts.ACCEPT) / $($receipts.REJECT) / $($receipts.EXPIRE)" -PercentComplete ([Math]::Min(99,100*$watch.Elapsed.TotalSeconds/165))
   Start-Sleep -Seconds 3
  }while($watch.Elapsed.TotalSeconds -lt 165)
+ if($Replay -and !$replayObserved){throw 'SUPERVISED_REPLAY_NOT_OBSERVED'}
  if($ResumeExpiry -and $receipts.EXPIRE -ceq 'PENDING'){
   $cursorAfter=Db "SELECT next_update_offset FROM public.telegram_poll_cursor WHERE cursor_key='PRIMARY';"
   if($cursorAfter -cnotmatch '^\d+$'){throw 'SUPERVISED_EXPIRY_CURSOR_UNAVAILABLE'}
@@ -221,7 +244,7 @@ SELECT 'OPEN';
  }
  if($receipts.ACCEPT -cne 'ACCEPTED_EXECUTION_BLOCKED' -or $receipts.REJECT -cne 'REJECTED' -or $receipts.EXPIRE -cne 'EXPIRED'){throw 'SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE'}
  if((Ledger) -cne $before){throw 'SUPERVISED_TELEGRAM_LEDGER_CHANGED'}
- $Report.applicationState=if($ResumeExpiry){'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED'}else{'ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED'};$verified=$true
+ $Report.applicationState=if($Replay){'REPLAY_OBSERVED_RECEIPT_AND_LEDGER_UNCHANGED'}elseif($ResumeExpiry){'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED'}else{'ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED'};$verified=$true
 }finally{
  foreach($i in $attempted){
   $suffix=if($i -eq 1){'--publisher'}else{''}
@@ -253,6 +276,6 @@ COMMIT;
  if(!$cleanupOK){$Report.cleanup+='TELEGRAM_CLEANUP_FAILED';throw 'SUPERVISED_TELEGRAM_CLEANUP_FAILED'}
  if($dbAttempt){$Report.cleanup+='TELEGRAM_CONTROLS_AND_ROLES_LOCKED'}
  if($verified){& $Checkpoint}
- if($verified -and $ResumeExpiry){Assert-RecoveryMarker;[IO.File]::Move($marker,(Join-Path $review "telegram-review-$BatchId.reconciled"),$false)}
+ if($verified -and $ResumeExpiry -and !$Replay){Assert-RecoveryMarker;[IO.File]::Move($marker,(Join-Path $review "telegram-review-$BatchId.reconciled"),$false)}
  if($markerCreated -and (!$published -or $verified)){[IO.File]::Delete($marker)}
 }

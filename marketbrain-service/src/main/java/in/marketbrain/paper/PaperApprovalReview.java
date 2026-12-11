@@ -89,7 +89,13 @@ public final class PaperApprovalReview {
             if(restricted) writerCommand(c,"SELECT paper_review_lock(?,?,?)",tokenHash,cb.userId,cb.chatId);
             else binding(c,cb.userId,cb.chatId,true);
             Pending current=pending(c,tokenHash,cb,!restricted);
-            if(current.receipt!=null) {require(current.decidedToken.equals(tokenHash),"Proposal already decided by another action");c.commit();return current.receipt;}
+            if(current.receipt!=null) {
+                require(current.decidedToken.equals(tokenHash),"Proposal already decided by another action");
+                c.commit();
+                if(restricted && current.proposal.id().equals(PaperExpiryReminder.PROPOSAL) && "EXPIRED".equals(current.receipt.status()))
+                    System.getLogger(PaperApprovalReview.class.getName()).log(System.Logger.Level.INFO,"PAPER_EXPIRED_FIXTURE_RECEIPT_REPLAYED");
+                return current.receipt;
+            }
             Proposal p=current.proposal;
             Snapshot account=snapshot(c,p,!restricted);Instant now=clock.instant();
             String status=now.isBefore(p.terms.createdAt())?"CLOCK_INVALID":!now.isBefore(p.terms.expiresAt())?"EXPIRED"

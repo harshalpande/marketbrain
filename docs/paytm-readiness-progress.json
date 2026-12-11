@@ -247,17 +247,17 @@
         {
           "id": "G6.1",
           "goal": "Real authorized ACCEPT with current quote/account/risk checks records review only",
-          "evidence": null
+          "evidence": "docs/evidence/paytm-telegram-review-20261211.json"
         },
         {
           "id": "G6.2",
           "goal": "Real REJECT accepted without order, reservation or fill",
-          "evidence": null
+          "evidence": "docs/evidence/paytm-telegram-review-20261211.json"
         },
         {
           "id": "G6.3",
           "goal": "100-second expiry and stale/out-of-zone rejection accepted",
-          "evidence": null
+          "evidence": "docs/evidence/paytm-telegram-review-20261211.json"
         },
         {
           "id": "G6.4",
@@ -267,7 +267,7 @@
         {
           "id": "G6.5",
           "goal": "Unauthorized actions rejected with consistent audit and no execution",
-          "evidence": null
+          "evidence": "docs/evidence/paytm-telegram-review-20261211.json"
         }
       ]
     }

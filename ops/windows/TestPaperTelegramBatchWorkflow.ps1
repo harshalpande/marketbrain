@@ -11,6 +11,7 @@ $keys=@{};$locks=@();$attempted=@();$credential=$null;$dbAttempt=$false
 $published=$false;$verified=$false;$markerCreated=$false;$cleanupOK=$true
 $gate=$fixtureGuard
 function Db($sql){
+ if($sql -like 'SELECT encode(sha256*'){if($scenario -eq 'changed-replay' -and $trace.Contains('REMINDER')){return 'b'*64};return 'a'*64}
  if($sql -match 'SELECT to_char'){return '2026-12-09 08:00:00.123456+00'}
  if($sql -match "SELECT 'OPEN'"){
   if($ResumeExpiry -and $sql.Contains('ALTER ROLE "marketbrain-paper-publisher" LOGIN')){throw 'Publisher opened during recovery'}
@@ -32,7 +33,12 @@ function Control($command,$suffix,$expected,$bytes){
  $trace.Add("$command/$suffix")
  if($command -eq 'PUBLISH' -and $scenario -eq 'unknown-send'){throw 'Uncertain acknowledgement'}
 }
-function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE=if($ResumeExpiry -and (!$dbAttempt -or $scenario -in 'no-update','unrelated-update')){'PENDING'}else{'EXPIRED'}}}
+function LocalDocker($commands){
+ if($commands[0] -eq 'exec'){return '2026-12-11T09:00:00.000000001Z'}
+ if($commands[0] -eq 'logs'){return ($scenario -ne 'missing-replay')}
+ return ''
+}
+function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE=if(!$Replay -and $ResumeExpiry -and (!$dbAttempt -or $scenario -in 'no-update','unrelated-update')){'PENDING'}else{'EXPIRED'}}}
 try{
 '@
 $body=[scriptblock]::Create($fixture+"`n"+$source.Substring($run))
@@ -79,6 +85,16 @@ try{
   if(@($trace|Where-Object {$_ -ceq 'REMINDER'}).Count -ne [int]($scenario -ne 'marker-drift')){throw 'RECOVERY_REMINDER_COUNT'}
   if($scenario -eq 'resume' -and ($Report.applicationState -cne 'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED' -or !$trace.Contains('READBACK'))){throw 'RECOVERY_EVIDENCE_FAILED'}
  }
+ $Replay=$true
+ $fixtureMarker=$archive
+ foreach($scenario in 'missing-replay','changed-replay','observed-replay'){
+  $Report=@{cleanup=@()};$trace=[Collections.Generic.List[string]]::new();$code=''
+  try{& $shortBody}catch{$code=$_.Exception.Message}
+  $expected=@{'missing-replay'='SUPERVISED_REPLAY_NOT_OBSERVED';'changed-replay'='SUPERVISED_REPLAY_RECEIPT_CHANGED';'observed-replay'=''}[$scenario]
+  if($code -cne $expected -or !$trace.Contains('READBACK') -or !(Test-Path $archive)){throw "Replay fixture failed: $scenario $code"}
+  if($scenario -eq 'observed-replay' -and $Report.applicationState -cne 'REPLAY_OBSERVED_RECEIPT_AND_LEDGER_UNCHANGED'){throw 'REPLAY_VERIFICATION_MISSING'}
+ }
+ $Replay=$false
 }finally{foreach($path in $archive,$fixtureMarker,$original){[IO.File]::Delete($path)};[IO.Directory]::Delete($review)}
 Write-Host 'PASS: marker mismatch, changed ledger and writer-only expiry recovery.'
 
