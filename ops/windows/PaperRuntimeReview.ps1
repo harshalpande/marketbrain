@@ -1,7 +1,9 @@
 # Definitions only. No Docker, credentials, database or messages on import.
-function Invoke-PaperRuntimeProcess([string]$Executable,[string[]]$Arguments,[string]$Directory,[int]$LimitSeconds,[byte[]]$InputBytes=$null) {
+function Invoke-PaperRuntimeProcess([string]$Executable,[string[]]$Arguments,[string]$Directory,[int]$LimitSeconds,[byte[]]$InputBytes=$null,[switch]$ExpiryReminderJson) {
     if($LimitSeconds -lt 1 -or $LimitSeconds -gt 1800){throw 'RUNTIME_INVALID_DEADLINE'}
-    if($null -ne $InputBytes -and $InputBytes.Length -ne 64){throw 'RUNTIME_INVALID_INPUT'}
+    if($ExpiryReminderJson){
+        if(!$InputBytes -or $InputBytes.Length -gt 8192){throw 'RUNTIME_INVALID_INPUT'}
+    }elseif($null -ne $InputBytes -and $InputBytes.Length -ne 64){throw 'RUNTIME_INVALID_INPUT'}
     $p=[Diagnostics.Process]::new();$p.StartInfo.FileName=$Executable;$p.StartInfo.WorkingDirectory=$Directory
     $p.StartInfo.UseShellExecute=$false;$p.StartInfo.CreateNoWindow=$true
     $p.StartInfo.RedirectStandardOutput=$true;$p.StartInfo.RedirectStandardError=$true;$p.StartInfo.RedirectStandardInput=$true

@@ -66,6 +66,7 @@ WHERE p.id=1 AND p.active AND p.execution_mode='PAPER';
  return $row
 }
 function Send-ExpiryReminder {
+ $Report.applicationState='EXPIRY_REMINDER_LOOKUP';& $Checkpoint
  $row=Db @"
 SELECT jsonb_build_object('proposal',p.id,'sealed',d.encrypted_tokens,'rejectHash',t.token_hash,'chat',b.telegram_chat_id)
 FROM public.paper_approval_proposal p
@@ -80,9 +81,21 @@ WHERE p.id='PAYTM_TEST_${BatchId}_EXPIRE' AND p.portfolio_id=1 AND p.receipt IS 
  if(!$row){throw 'SUPERVISED_EXPIRY_REMINDER_SCOPE_INVALID'}
  $bytes=[Text.Encoding]::UTF8.GetBytes($row)
  try{
-  $ack=LocalDocker @('exec','-i',$container,'java','-Dloader.main=in.marketbrain.paper.PaperExpiryReminder','-cp','/app/app.jar','org.springframework.boot.loader.launch.PropertiesLauncher') $bytes
-  if($ack -cne 'EXPIRY_REMINDER_SENT'){throw 'unconfirmed'}
- }catch{throw 'SUPERVISED_EXPIRY_REMINDER_UNCONFIRMED'}finally{[Array]::Clear($bytes,0,$bytes.Length)}
+  $Report.applicationState='EXPIRY_REMINDER_LAUNCH';& $Checkpoint
+  $arguments=@('--host','npipe:////./pipe/docker_engine','exec','-i',$container,'java','-Dloader.main=in.marketbrain.paper.PaperExpiryReminder','-cp','/app/app.jar','org.springframework.boot.loader.launch.PropertiesLauncher')
+  try{$result=Invoke-PaperRuntimeProcess $docker $arguments $repo 45 $bytes -ExpiryReminderJson}
+  catch{
+   if($_.Exception.Message -cin @('RUNTIME_INVALID_INPUT','RUNTIME_START_FAILED','RUNTIME_STDIN_TIMEOUT','RUNTIME_PROCESS_TIMEOUT','RUNTIME_OUTPUT_TIMEOUT')){throw "SUPERVISED_EXPIRY_$($_.Exception.Message)"}
+   throw 'SUPERVISED_EXPIRY_REMINDER_PROCESS_FAILED'
+  }
+  if($result.exitCode -ne 0){
+   $label=$result.stderr.Trim()
+   if($label -cmatch '^EXPIRY_REMINDER_(MODE|INPUT|KEY|TOKEN|BOT|TRANSPORT|HTTP_CLIENT|HTTP_SERVER|RESPONSE|ACK)$'){throw "SUPERVISED_$label"}
+   throw 'SUPERVISED_EXPIRY_REMINDER_PROCESS_FAILED'
+  }
+  if($result.stdout.Trim() -cne 'EXPIRY_REMINDER_SENT'){throw 'SUPERVISED_EXPIRY_REMINDER_ACK'}
+  $Report.applicationState='EXPIRY_REMINDER_DELIVERED';& $Checkpoint
+ }finally{[Array]::Clear($bytes,0,$bytes.Length)}
 }
 function Get-Receipts {
  Db @"

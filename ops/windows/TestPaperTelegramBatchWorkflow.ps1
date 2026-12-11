@@ -97,3 +97,33 @@ foreach($wireState in 'PUBLISH_OPEN','PUBLISH_PREPARE','PUBLISH_ENQUEUE','PUBLIS
  if($failure -cne "SUPERVISED_TELEGRAM_$wireState" -or $Report.applicationState -cne $wireState){throw 'PUBLISH_STAGE_LOST'}
 }
 Write-Host 'PASS: six operator failure stages preserved by launcher.'
+
+# Use the production reminder function and stdin helper. Substitute only the database row
+# and Docker executable with a synthetic row and a local subprocess.
+. "$PSScriptRoot/PaperRuntimeReview.ps1"
+$realProcess=${function:Invoke-PaperRuntimeProcess}
+$start=$source.IndexOf('function Send-ExpiryReminder')
+$end=$source.IndexOf('function Get-Receipts',$start)
+. ([scriptblock]::Create($source.Substring($start,$end-$start)))
+$fixtureRow=@{proposal="PAYTM_TEST_${BatchId}_EXPIRE";sealed='x'*240;chat=42;rejectHash='a'*64}|ConvertTo-Json -Compress
+function Db($sql){return $fixtureRow}
+$pwsh=(Get-Process -Id $PID).Path
+$repo=$PSScriptRoot
+function Invoke-PaperRuntimeProcess($Executable,$Arguments,$Directory,$LimitSeconds,$InputBytes,[switch]$ExpiryReminderJson){
+ if($Arguments -notcontains '-i' -or $Arguments -notcontains '-Dloader.main=in.marketbrain.paper.PaperExpiryReminder'){throw 'Invalid reminder command'}
+ $child='if(([Console]::In.ReadToEnd() | ConvertFrom-Json).sealed.Length -ne 240){exit 2};'+$childResult
+ & $realProcess $pwsh @('-NoProfile','-NonInteractive','-Command',$child) $Directory 20 $InputBytes -ExpiryReminderJson:$ExpiryReminderJson
+}
+foreach($length in 0,65,8193){
+ $code=''
+ try{& $realProcess $pwsh @() $repo 5 ([byte[]]::new($length)) -ExpiryReminderJson:($length -ne 65)}catch{$code=$_.Exception.Message}
+ if($code -cne 'RUNTIME_INVALID_INPUT'){throw 'INPUT_BOUNDARY_FAILED'}
+}
+$childResult="Write-Output 'EXPIRY_REMINDER_SENT'"
+Send-ExpiryReminder
+if($Report.applicationState -cne 'EXPIRY_REMINDER_DELIVERED'){throw 'REMINDER_ACK_LOST'}
+$childResult="[Console]::Error.WriteLine('EXPIRY_REMINDER_KEY');exit 1"
+$code=''
+try{Send-ExpiryReminder}catch{$code=$_.Exception.Message}
+if($code -cne 'SUPERVISED_EXPIRY_REMINDER_KEY'){throw 'REMINDER_STAGE_LOST'}
+Write-Host 'PASS: variable-length reminder JSON, credential frame separation, delivery acknowledgement and sanitized failure through a real subprocess.'

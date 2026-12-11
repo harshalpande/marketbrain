@@ -25,27 +25,36 @@ public final class PaperExpiryReminder {
     }
 
     public static void main(String[] args) {
+        String stage = "MODE";
         try (var transport = new PaperApprovalHttp.BoundedTransport()) {
             if (!"PAPER".equals(System.getenv("MARKETBRAIN_EXECUTION_MODE"))) throw new IllegalStateException();
+            stage = "INPUT";
             byte[] data = System.in.readNBytes(8193);
             if (data.length > 8192) throw new IllegalArgumentException();
             var input = PaperApprovalHttp.JSON.readTree(data);
+            stage = "KEY";
             var key = PaperApprovalStorage.readKey(System.getenv("MARKETBRAIN_PAPER_APPROVAL_KEY_FILE"));
+            stage = "TOKEN";
             Map<String,Object> body;
             try { body = message(input, key); } finally { Arrays.fill(key, (byte) 0); }
+            stage = "BOT";
             String bot = System.getenv("MARKETBRAIN_TELEGRAM_BOT_TOKEN");
             if (bot == null || !bot.matches("[0-9]{1,20}:[A-Za-z0-9_-]{10,200}")) throw new IllegalArgumentException();
             var request = HttpRequest.newBuilder(URI.create("https://api.telegram.org/bot" + bot + "/sendMessage"))
                     .timeout(PaperApprovalHttp.DEADLINE).header("Content-Type","application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(PaperApprovalHttp.JSON.writeValueAsBytes(body))).build();
-            var reply = PaperApprovalHttp.parse(transport.exchange(request));
+            stage = "TRANSPORT";
+            var response = transport.exchange(request);
+            stage = response.status() >= 500 ? "HTTP_SERVER" : response.status() >= 400 ? "HTTP_CLIENT" : "RESPONSE";
+            var reply = PaperApprovalHttp.parse(response);
+            stage = "ACK";
             var result = reply.path("result");
             if (!reply.path("ok").asBoolean() || result.path("message_id").asLong() <= 0
                     || result.path("chat").path("id").asLong() != input.path("chat").asLong()
                     || !"private".equals(result.path("chat").path("type").asText())) throw new IllegalStateException();
             System.out.println("EXPIRY_REMINDER_SENT");
         } catch (Exception failure) {
-            System.err.println("Expiry reminder delivery unconfirmed");
+            System.err.println("EXPIRY_REMINDER_" + stage);
             System.exit(1);
         }
     }
