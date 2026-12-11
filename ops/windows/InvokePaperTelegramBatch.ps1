@@ -65,6 +65,25 @@ WHERE p.id=1 AND p.active AND p.execution_mode='PAPER';
  if(!$row){throw 'SUPERVISED_TELEGRAM_ACCOUNT_UNAVAILABLE'}
  return $row
 }
+function Send-ExpiryReminder {
+ $row=Db @"
+SELECT jsonb_build_object('proposal',p.id,'sealed',d.encrypted_tokens,'rejectHash',t.token_hash,'chat',b.telegram_chat_id)
+FROM public.paper_approval_proposal p
+JOIN public.paper_approval_delivery d ON d.proposal_id=p.id AND d.state='SENT'
+JOIN public.paper_approval_token t ON t.proposal_id=p.id AND t.action='REJECT'
+JOIN public.telegram_binding b ON b.binding_key='PRIMARY' AND b.active
+ AND b.telegram_chat_id=(p.payload::jsonb->>'chatId')::bigint AND b.telegram_user_id=(p.payload::jsonb->>'userId')::bigint
+WHERE p.id='PAYTM_TEST_${BatchId}_EXPIRE' AND p.portfolio_id=1 AND p.receipt IS NULL
+ AND p.payload::jsonb->>'policyId'='PAPER_PAYTM_TEST_100S_V1'
+ AND (p.payload::jsonb->'terms'->>'expiresAt')::timestamptz < clock_timestamp();
+"@
+ if(!$row){throw 'SUPERVISED_EXPIRY_REMINDER_SCOPE_INVALID'}
+ $bytes=[Text.Encoding]::UTF8.GetBytes($row)
+ try{
+  $ack=LocalDocker @('exec','-i',$container,'java','-Dloader.main=in.marketbrain.paper.PaperExpiryReminder','-cp','/app/app.jar','org.springframework.boot.loader.launch.PropertiesLauncher') $bytes
+  if($ack -cne 'EXPIRY_REMINDER_SENT'){throw 'unconfirmed'}
+ }catch{throw 'SUPERVISED_EXPIRY_REMINDER_UNCONFIRMED'}finally{[Array]::Clear($bytes,0,$bytes.Length)}
+}
 function Get-Receipts {
  Db @"
 SELECT jsonb_object_agg(c.name,CASE WHEN p.receipt IS NULL THEN 'PENDING'
@@ -149,7 +168,8 @@ SELECT 'OPEN';
   if($prior.EXPIRE -ceq 'PENDING'){
    $cursorAtPrompt=Db "SELECT next_update_offset FROM public.telegram_poll_cursor WHERE cursor_key='PRIMARY';"
    if($cursorAtPrompt -cnotmatch '^\d+$'){throw 'SUPERVISED_EXPIRY_CURSOR_UNAVAILABLE'}
-   Write-Host "NOW open the original Telegram message containing PAYTM_TEST_${BatchId}_EXPIRE and tap its REJECT button once. Waiting up to 165 seconds."
+   Send-ExpiryReminder
+   Write-Host 'Fresh PAPER expiry message delivered. NOW tap REJECT on the new Telegram message. Waiting up to 165 seconds.'
   }
  }else{
  Control CHECK '--operator' UNLOCKED
@@ -157,7 +177,7 @@ SELECT 'OPEN';
  $published=$true
  Control PUBLISH '--operator' THREE_SENT
  }
- $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=[bool]$ResumeExpiry
+ $watch=[Diagnostics.Stopwatch]::StartNew();$prompted=[bool]$ResumeExpiry;$nextNotice=15
  do{
   $receipts=Get-Receipts
   $states=@($receipts.ACCEPT,$receipts.REJECT,$receipts.EXPIRE)
@@ -173,6 +193,10 @@ SELECT 'OPEN';
   }
   if($receipts.ACCEPT -ne 'PENDING' -and $receipts.REJECT -ne 'PENDING' -and $receipts.EXPIRE -ne 'PENDING'){break}
   if(!$prompted -and $watch.Elapsed.TotalSeconds -ge 102){Write-Host 'Now tap REJECT on the EXPIRE message to record the expired decision.';$prompted=$true}
+  if($ResumeExpiry -and $watch.Elapsed.TotalSeconds -ge $nextNotice){
+   Write-Host ("Waiting for EXPIRED receipt: {0}s remaining." -f [Math]::Max(0,165-[int]$watch.Elapsed.TotalSeconds))
+   $nextNotice+=15
+  }
   Write-Progress -Activity 'Telegram paper review' -Status "$($receipts.ACCEPT) / $($receipts.REJECT) / $($receipts.EXPIRE)" -PercentComplete ([Math]::Min(99,100*$watch.Elapsed.TotalSeconds/165))
   Start-Sleep -Seconds 3
  }while($watch.Elapsed.TotalSeconds -lt 165)
