@@ -11,6 +11,7 @@
  [switch]$TestTelegramReview,
  [switch]$ResumeTelegramExpiry,
  [switch]$TestTelegramReplay,
+ [ValidatePattern('^[A-Z]{2}[A-Z0-9]{9}[0-9]$')][string]$ExpectedPilotIsin,
  [ValidatePattern('^[A-Z0-9][A-Z0-9&-]{0,29}$')][string]$QuoteSymbol,
  [ValidateRange(1,99999999)][int]$QuoteSecurityId=3456,
  [string]$ClockKeyPath,
@@ -55,6 +56,7 @@ function Invoke-LocalSupervised([string]$Command,$Body=$null) {
 }
 try {
  Save-SupervisedReport
+ if($ExpectedPilotIsin -and (!$BindReviewIdentity -or !$QuoteSymbol)){throw 'SUPERVISED_PILOT_IDENTITY_REQUIRED'}
  if($TestTelegramReplay){if($ResumeTelegramExpiry){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'};$ResumeTelegramExpiry=$true}
  if($ResumeTelegramExpiry -and ($TestTelegramReview -or $TestQuotes -or $TestCallbackReplay -or $TestSessionRestart -or $TestSessionExpiry -or $TestTransportFailure -or $BindReviewIdentity -or $QuoteSymbol)){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'}
  if($TestTelegramReview){
@@ -86,6 +88,7 @@ try {
   $report.universeMatch=Invoke-LocalSupervised 'universe-match' @{symbol=$QuoteSymbol}
   Save-SupervisedReport
   if($report.universeMatch.status -ne 'LOCAL_SNAPSHOT_SYMBOL_ISIN_MATCHED' -or $report.universeMatch.snapshotMatched -ne $true -or $report.universeMatch.symbol -cne $QuoteSymbol -or $report.universeMatch.ordersEnabled -ne $false){throw 'SUPERVISED_LOCAL_UNIVERSE_NOT_MATCHED'}
+  if($ExpectedPilotIsin -and $report.universeMatch.isin -cne $ExpectedPilotIsin){throw 'SUPERVISED_PILOT_ISIN_CHANGED'}
   Write-Host "Local snapshot match: $QuoteSymbol; snapshot dated $($report.universeMatch.observedOn). Current membership and provider ISIN are not asserted."
  }
  $report.stage='GATEWAY';Save-SupervisedReport
@@ -182,6 +185,7 @@ try {
      }
     }
     $report.identityBinding=$bound;Save-SupervisedReport
+    if($ExpectedPilotIsin -and $bound.identity.isin -cne $ExpectedPilotIsin){throw 'SUPERVISED_PILOT_ISIN_UNCONFIRMED'}
     if($bound.status -ne 'IDENTITY_BOUND_FRESH_QUOTE' -or $bound.reviewEligible -ne $true -or $bound.ordersEnabled -ne $false -or $bound.identity.symbol -cne $QuoteSymbol -or $bound.identity.securityId -ne $QuoteSecurityId){
      if($bound.quote){$report.quoteSamples+=$bound.quote;$report.quotesTested=$true;Save-SupervisedReport}
      throw 'SUPERVISED_IDENTITY_QUOTE_NOT_ELIGIBLE'

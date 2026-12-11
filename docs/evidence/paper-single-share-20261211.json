@@ -1,0 +1,56 @@
+{
+    "closingSession":  "2026-12-10",
+    "rankedCoverage":  500,
+    "eligibleSeries":  "EQ",
+    "symbol":  "IDEA",
+    "closeRupees":  11.81,
+    "freshPaytmQuoteVerified":  false,
+    "ledgerScope":  "Isolated PostgreSQL with synthetic prices and fees",
+    "jobs":  [
+                 {
+                     "job":  "cb1510f6-a553-4b27-960c-4ff17429d3bc",
+                     "revision":  "7942fc4a4b5adfb29416e9e3cce26d2f53d9ff15",
+                     "result":  {
+                                    "test":  "PROVIDER_AND_SAVED_UNIVERSE_IDENTITY",
+                                    "passed":  true,
+                                    "ordersEnabled":  false,
+                                    "currentMembershipVerified":  false,
+                                    "providerIsinVerified":  false,
+                                    "failure":  null,
+                                    "mapping":  {
+                                                    "series":  "EQ",
+                                                    "securityId":  14366,
+                                                    "symbol":  "IDEA",
+                                                    "sha256":  "5EA5288E7BEDC886896CAC4CEF4F127B739FBD1B7F0E44C41D2521EF02EC3ACD",
+                                                    "exchange":  "NSE",
+                                                    "source":  "PAYTM_PUBLIC_EQUITY_MASTER"
+                                                },
+                                    "savedUniverse":  {
+                                                          "status":  "LOCAL_SNAPSHOT_SYMBOL_ISIN_MATCHED",
+                                                          "snapshotMatched":  true,
+                                                          "ordersEnabled":  false,
+                                                          "symbol":  "IDEA",
+                                                          "observedOn":  "2026-09-02",
+                                                          "snapshotId":  "68117add-3ebe-4681-82fc-ff5613ecd869",
+                                                          "isin":  "INE669E01016",
+                                                          "instrumentId":  862,
+                                                          "currentMembershipVerified":  false,
+                                                          "providerIsinVerified":  false
+                                                      },
+                                    "status":  "SYMBOL_CORROBORATED_FULL_IDENTITY_PENDING"
+                                }
+                 },
+                 {
+                     "job":  "c442f880-0e41-4c9c-81dc-e5263e3126d7",
+                     "revision":  "3b95d5dc83541f9ac12d4766c4e97b5d8e5f7903",
+                     "result":  {
+                                    "test":  "SINGLE_SHARE_PAPER_ROUND_TRIP",
+                                    "cleanupVerified":  true,
+                                    "passed":  true,
+                                    "recover":  "RESTART_AND_SELL_RECONCILED",
+                                    "ordersEnabled":  false,
+                                    "prepare":  "BUY_PERSISTED"
+                                }
+                 }
+             ]
+}
