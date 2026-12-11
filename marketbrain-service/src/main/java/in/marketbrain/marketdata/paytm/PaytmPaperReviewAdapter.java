@@ -43,7 +43,7 @@ public final class PaytmPaperReviewAdapter implements PaperApprovalReview.QuoteS
             var bound=identity.resolve(symbol,universe.inspect(symbol));
             Map<String,Object> evidence=bound.evidence();
             if(proposal!=null && (number(evidence.get("instrumentId"))!=proposal.instrumentId()||!symbol.equals(evidence.get("symbol"))))throw new IllegalArgumentException();
-            Map<String,Object> quote=session.readBoundQuote(bound.securityId());
+            Map<String,Object> quote=session.readPaperBatchQuote(bound.securityId(),proposal!=null);
             Instant now=clock.instant();
             if((proposal!=null && !now.isBefore(proposal.terms().expiresAt()))||!Boolean.TRUE.equals(quote.get("fresh"))||!Boolean.FALSE.equals(quote.get("ordersEnabled"))
                     ||!"FRESH_QUOTE_OBSERVED".equals(quote.get("status"))||number(quote.get("securityId"))!=bound.securityId()

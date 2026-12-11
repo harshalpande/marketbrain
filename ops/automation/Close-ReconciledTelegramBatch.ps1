@@ -1,9 +1,8 @@
 #requires -Version 7.5
-param([Parameter(Mandatory)][string]$ResultPath,[ValidateSet('Observe','Apply')][string]$Mode='Observe')
+param([Parameter(Mandatory)][string]$ResultPath,[ValidateSet('Observe','Apply')][string]$Mode='Observe',
+ [ValidateSet('67c3f9ca864e47c5bd3dfbaf8b1169af','cf37f016912546b38eaf240fa8886314')][string]$Batch='67c3f9ca864e47c5bd3dfbaf8b1169af')
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/PendingTelegramDelivery.ps1"
-$batch='67c3f9ca864e47c5bd3dfbaf8b1169af'
-$deadline='2026-12-10 08:07:29.726817+00'
 $review='C:\MarketBrainData\Review'
 $marker=Join-Path $review 'telegram-review.pending'
 $archive=Join-Path $review "telegram-review-$batch.reconciled"
@@ -16,8 +15,11 @@ try{
  $file=Get-Item -LiteralPath (Join-Path $review "paytm-supervised-login-$batch.json")
  if($file.Attributes -band [IO.FileAttributes]::ReparsePoint -or $file.Length -gt 16384){throw 'REPORT_FILE_INVALID'}
  $report=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json -DateKind String
- if($report.runId -cne $batch -or $report.telegramLeaseDeadline -cne $deadline -or
-    $report.stage -cne 'TELEGRAM_REVIEW' -or $report.failure -cne 'SUPERVISED_TELEGRAM_CONTROL_FAILED' -or
+ $deadline=$report.telegramLeaseDeadline
+ $expectedFailure=if($batch -ceq '67c3f9ca864e47c5bd3dfbaf8b1169af'){'SUPERVISED_TELEGRAM_CONTROL_FAILED'}else{'SUPERVISED_TELEGRAM_PUBLISH_PREPARE'}
+ if($report.runId -cne $batch -or $deadline -cnotmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{6}\+00$' -or
+    ($batch -ceq '67c3f9ca864e47c5bd3dfbaf8b1169af' -and $deadline -cne '2026-12-10 08:07:29.726817+00') -or
+    $report.stage -cne 'TELEGRAM_REVIEW' -or $report.failure -cne $expectedFailure -or
     $report.status -cne 'REVIEW_REQUIRED' -or $report.ordersEnabled -isnot [bool] -or $report.ordersEnabled -or
     ($report.cleanup -join ',') -cne 'TELEGRAM_CONTROLS_AND_ROLES_LOCKED,APPLICATION_LOCKED,GATEWAY_STOPPED_DISABLED'){throw 'ORIGINAL_REPORT_MISMATCH'}
  $archived=Test-Path -LiteralPath $archive

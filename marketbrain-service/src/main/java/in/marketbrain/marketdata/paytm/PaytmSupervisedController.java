@@ -50,6 +50,7 @@ public final class PaytmSupervisedController {
     public record QuoteRequest(int securityId) { }
     boolean hasReadSession(){return Boolean.TRUE.equals(session.status().get("readAccessVerified"));}
     Map<String,Object> readBoundQuote(int securityId){return session.quote(securityId);}
+    Map<String,Object> readPaperBatchQuote(int securityId,boolean acceptance){return session.reviewQuote(securityId,acceptance);}
     java.time.Instant reviewInstant(){return session.reviewInstant();}
     @PostMapping("/api/v1/paytm/supervised/quote")
     public ResponseEntity<?> quote(@RequestBody QuoteRequest body, HttpServletRequest request) {

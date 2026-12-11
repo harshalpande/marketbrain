@@ -291,6 +291,8 @@ During market hours, run `StartPaytmSupervisedLogin.ps1 -TestTelegramReview` on 
 
 The report ID is also the proposal batch ID. An uncertain send or cleanup leaves `C:\MarketBrainData\Review\telegram-review.pending` with the batch ID and database deadline for reconciliation. Preserve that file on failure. An expired password lifetime alone does not establish role cleanup. Read the report before another attempt.
 
+The combined run uses up to five quote reads per supervised login. The three diagnostic reads establish quote quality. Only the internal paper publisher can consume the additional reference read, and the paper callback can consume one subsequent ACCEPT read. All reads share the five-second spacing rule. REJECT and expired callbacks need no quote. Session closure clears all three allowances.
+
 For batch `67c3f9ca864e47c5bd3dfbaf8b1169af`, collection job `50cfb86c-dd6b-4c01-a312-dce47402163f` found all three proposals and deliveries absent. The previous operator returned a generic failure. The revised operator reports the operation underway when publishing stops: OPEN, PREPARE, ENQUEUE, or DISPATCH with the case name. A failed acknowledgement can still follow a database commit or delivery. Use the stored rows to reconcile the batch. Deploy the diagnostic change using `DeployPaytmSupervised.ps1 -StageLockedPublisher` while the application is idle. This deployment verifies the locked controls. The old batch marker remains available for a separate recovery step.
 
 ### 10 December 2026 — Gateway signing timeout

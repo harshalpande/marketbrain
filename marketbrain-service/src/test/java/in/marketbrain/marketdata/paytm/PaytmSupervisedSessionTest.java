@@ -89,6 +89,21 @@ class PaytmSupervisedSessionTest {
         assertThatThrownBy(()->session.quote(3456)).hasMessage("SUPERVISED_SESSION_LOCKED");
         assertThat(quotes).isEqualTo(4);
     }
+    @Test void threeDiagnosticReadsLeaveOnePublisherReferenceAndOneAcceptanceRead() {
+        var session=create();login(session);
+        assertThatThrownBy(()->session.reviewQuote(2885,true)).hasMessage("PAYTM_QUOTE_LIMIT");
+        for(int i=0;i<3;i++){ticks.set(Duration.ofSeconds(i*5).toNanos());session.quote(2885);}
+        ticks.set(Duration.ofSeconds(15).toNanos());
+        assertThatThrownBy(()->session.quote(2885)).hasMessage("PAYTM_QUOTE_LIMIT");
+        session.reviewQuote(2885,false);
+        assertThatThrownBy(()->session.reviewQuote(2885,false)).hasMessage("PAYTM_QUOTE_LIMIT");
+        ticks.set(Duration.ofSeconds(20).toNanos());
+        session.reviewQuote(2885,true);
+        assertThatThrownBy(()->session.reviewQuote(2885,true)).hasMessage("PAYTM_QUOTE_LIMIT");
+        assertThat(quotes).isEqualTo(5);
+        session.close();
+        assertThatThrownBy(()->session.reviewQuote(2885,true)).hasMessage("SUPERVISED_SESSION_LOCKED");
+    }
     @Test void callbackExpiryUsesElapsedTimeNotHostWallClock() {
         var session=create();
         String url=session.start("key","secret",vps.toEpochMilli());

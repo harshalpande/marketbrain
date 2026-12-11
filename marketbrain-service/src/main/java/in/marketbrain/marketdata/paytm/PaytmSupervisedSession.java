@@ -22,6 +22,7 @@ public final class PaytmSupervisedSession implements AutoCloseable {
     private String state = "LOCKED";
     private String failure = "NONE";
     private int quoteCalls;
+    private boolean referenceUsed, acceptanceUsed;
     private boolean verifyReplay, replayVerified;
     private int exchangeAttempts;
     private Instant nextQuote;
@@ -117,7 +118,29 @@ public final class PaytmSupervisedSession implements AutoCloseable {
         if(securityId<1 || securityId>99999999) throw new IllegalArgumentException("PAYTM_SECURITY_ID_INVALID");
         Instant now=clock.instant();
         if(quoteCalls>=3 || (nextQuote!=null && now.isBefore(nextQuote))) throw new IllegalStateException("PAYTM_QUOTE_LIMIT");
-        quoteCalls++; nextQuote=now.plusSeconds(5);
+        quoteCalls++;
+        return fetchQuote(securityId,now);
+    }
+    /** Internal paper batch only. One reference and one subsequent acceptance read per login. */
+    synchronized Map<String,Object> reviewQuote(int securityId, boolean acceptance) {
+        reviewInstant();
+        if(securityId<1 || securityId>99999999) throw new IllegalArgumentException("PAYTM_SECURITY_ID_INVALID");
+        if(acceptance ? !referenceUsed || acceptanceUsed : referenceUsed) throw new IllegalStateException("PAYTM_QUOTE_LIMIT");
+        Instant now=clock.instant();
+        if(nextQuote!=null && now.isBefore(nextQuote)){
+            Duration delay=Duration.between(now,nextQuote);
+            if(delay.compareTo(Duration.ofSeconds(5))>0)throw new IllegalStateException("PAYTM_QUOTE_LIMIT");
+            try{Thread.sleep(delay);}catch(InterruptedException interrupted){
+                Thread.currentThread().interrupt();throw new IllegalStateException("PAYTM_REVIEW_INTERRUPTED");
+            }
+            now=reviewInstant();
+            if(now.isBefore(nextQuote))throw new IllegalStateException("PAYTM_QUOTE_LIMIT");
+        }
+        if(acceptance)acceptanceUsed=true;else referenceUsed=true;
+        return fetchQuote(securityId,now);
+    }
+    private Map<String,Object> fetchQuote(int securityId, Instant now) {
+        nextQuote=now.plusSeconds(5);
         try {
             var reply=broker.quote(readToken,securityId);
             alive();
@@ -138,7 +161,7 @@ public final class PaytmSupervisedSession implements AutoCloseable {
         try { clock.instant(); } catch (RuntimeException e) { failure="SUPERVISED_SESSION_EXPIRED";close(); throw new IllegalStateException("SUPERVISED_SESSION_EXPIRED"); }
     }
     @Override public synchronized void close() {
-        quoteCalls=0;nextQuote=null;
+        quoteCalls=0;referenceUsed=false;acceptanceUsed=false;nextQuote=null;
         key = null; secret = null; readToken = null; launchCode = null; challenge = null; preparation = null; clock = null; state = "LOCKED";
     }
 }

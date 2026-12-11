@@ -35,15 +35,15 @@ class PaytmPaperReviewAdapterTest {
             case "quoteBeforeProposal" -> q.put("tradeEpochMilliseconds",NOW.minusSeconds(11).toEpochMilli());
             case "lateDelivery" -> q.put("observedEpochMilliseconds",NOW.plusSeconds(1).toEpochMilli());
         }
-        when(guard.readBoundQuote(2885)).thenReturn(q);
-        if(mode.equals("providerFailure"))when(guard.readBoundQuote(2885)).thenThrow(new IllegalStateException("PRIVATE_DETAIL"));
+        when(guard.readPaperBatchQuote(2885,true)).thenReturn(q);
+        if(mode.equals("providerFailure"))when(guard.readPaperBatchQuote(2885,true)).thenThrow(new IllegalStateException("PRIVATE_DETAIL"));
         var p=proposal(mode.equals("oldPolicy")?PaperReviewTestPolicy.ID:PaperReviewTestPolicy.paytmPolicy().id(),mode.equals("instrument")?2:1,mode.equals("expired")?NOW:NOW.plusSeconds(90));
         try(var adapter=new PaytmPaperReviewAdapter(guard,new PaytmUniverseMatch(s->List.of(PaytmUniverseMatchTest.row())),PaytmReviewIdentityTest.source(PaytmReviewIdentityTest.master(),PaytmReviewIdentityTest.members()))){
             if(mode.equals("valid")){
                 var quote=adapter.latest(p);assertThat(quote.provider()).isEqualTo("PAYTM");assertThat(quote.pricePaise()).isEqualTo(137560);assertThat(quote.instrumentId()).isEqualTo(1);
-                adapter.latest(p);verify(guard,times(2)).readBoundQuote(2885); // no cached quote reused
+                adapter.latest(p);verify(guard,times(2)).readPaperBatchQuote(2885,true); // no cached quote reused
             }else assertThatThrownBy(()->adapter.latest(p)).hasMessage("PAYTM_REVIEW_QUOTE_UNAVAILABLE").hasNoCause();
-            if(Set.of("instrument","expired","oldPolicy","locked").contains(mode))verify(guard,never()).readBoundQuote(anyInt());
+            if(Set.of("instrument","expired","oldPolicy","locked").contains(mode))verify(guard,never()).readPaperBatchQuote(anyInt(),anyBoolean());
         }
     }
     @Test void limitsStayExactAndPreviousPolicyRemainsUnchanged(){
@@ -57,7 +57,7 @@ class PaytmPaperReviewAdapterTest {
         Map<String,Object> q=new HashMap<>(Map.of("fresh",!mode.equals("stale"),"status","FRESH_QUOTE_OBSERVED","ordersEnabled",false,
             "securityId",mode.equals("wrongId")?1:2885,"exchange","NSE","scripType","EQUITY","timestampEpoch","PAYTM_1980_SECONDS","lastPrice",new BigDecimal("1375.60")));
         q.put("tradeEpochMilliseconds",NOW.minusSeconds(2).toEpochMilli());q.put("observedEpochMilliseconds",NOW.toEpochMilli());q.put("ageMilliseconds",2000);
-        when(guard.readBoundQuote(2885)).thenReturn(q);
+        when(guard.readPaperBatchQuote(2885,false)).thenReturn(q);
         try(var adapter=new PaytmPaperReviewAdapter(guard,new PaytmUniverseMatch(s->List.of(PaytmUniverseMatchTest.row())),PaytmReviewIdentityTest.source(PaytmReviewIdentityTest.master(),PaytmReviewIdentityTest.members()))){
             if(mode.equals("valid")){var ref=adapter.reference("RELIANCE");assertThat(ref.quote().instrumentId()).isEqualTo(1);assertThat(ref.identity().get("symbol")).isEqualTo("RELIANCE");}
             else assertThatThrownBy(()->adapter.reference("RELIANCE")).hasMessage("PAYTM_REVIEW_QUOTE_UNAVAILABLE");
