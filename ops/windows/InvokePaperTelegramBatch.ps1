@@ -146,7 +146,11 @@ SELECT 'OPEN';
  }
  if($ResumeExpiry){
   Control CHECK '--operator' LOCKED
-  if($prior.EXPIRE -ceq 'PENDING'){Write-Host 'NOW tap REJECT once on the original EXPIRE message from batch d842f865078146839d9206da1a15f76d. Waiting up to 165 seconds.'}
+  if($prior.EXPIRE -ceq 'PENDING'){
+   $cursorAtPrompt=Db "SELECT next_update_offset FROM public.telegram_poll_cursor WHERE cursor_key='PRIMARY';"
+   if($cursorAtPrompt -cnotmatch '^\d+$'){throw 'SUPERVISED_EXPIRY_CURSOR_UNAVAILABLE'}
+   Write-Host "NOW open the original Telegram message containing PAYTM_TEST_${BatchId}_EXPIRE and tap its REJECT button once. Waiting up to 165 seconds."
+  }
  }else{
  Control CHECK '--operator' UNLOCKED
  Write-Host 'Open your private Telegram chat. Tap ACCEPT on the ACCEPT message and REJECT on the REJECT message immediately. Leave EXPIRE untouched until prompted.'
@@ -172,6 +176,12 @@ SELECT 'OPEN';
   Write-Progress -Activity 'Telegram paper review' -Status "$($receipts.ACCEPT) / $($receipts.REJECT) / $($receipts.EXPIRE)" -PercentComplete ([Math]::Min(99,100*$watch.Elapsed.TotalSeconds/165))
   Start-Sleep -Seconds 3
  }while($watch.Elapsed.TotalSeconds -lt 165)
+ if($ResumeExpiry -and $receipts.EXPIRE -ceq 'PENDING'){
+  $cursorAfter=Db "SELECT next_update_offset FROM public.telegram_poll_cursor WHERE cursor_key='PRIMARY';"
+  if($cursorAfter -cnotmatch '^\d+$'){throw 'SUPERVISED_EXPIRY_CURSOR_UNAVAILABLE'}
+  if($cursorAfter -ceq $cursorAtPrompt){throw 'SUPERVISED_EXPIRY_NO_PROCESSED_UPDATE'}
+  throw 'SUPERVISED_EXPIRY_UPDATE_WITHOUT_RECEIPT'
+ }
  if($receipts.ACCEPT -cne 'ACCEPTED_EXECUTION_BLOCKED' -or $receipts.REJECT -cne 'REJECTED' -or $receipts.EXPIRE -cne 'EXPIRED'){throw 'SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE'}
  if((Ledger) -cne $before){throw 'SUPERVISED_TELEGRAM_LEDGER_CHANGED'}
  $Report.applicationState=if($ResumeExpiry){'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED'}else{'ACCEPT_REJECT_EXPIRY_LEDGER_VERIFIED'};$verified=$true

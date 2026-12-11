@@ -763,7 +763,7 @@ if($_.stage -cnotmatch '^[A-Z_]{1,60}$'){throw 'REPORT_FIELD_REJECTED'}
 })
 }
 $result.report=$safe;$result.sourceFile=$file.Name
-if($result.blockedRunId -or $safe.failure -ceq "SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE"){$lookup=$safe.runId;if($v.recoveryBatchId -ceq "d842f865078146839d9206da1a15f76d"){$lookup=$v.recoveryBatchId};$result.pendingDeliveries=@(Get-PendingTelegramDelivery $lookup)}
+if($result.blockedRunId -or $v.recoveryBatchId -or $safe.failure -ceq "SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE"){$lookup=$safe.runId;if($v.recoveryBatchId -ceq "d842f865078146839d9206da1a15f76d"){$lookup=$v.recoveryBatchId};$result.pendingDeliveries=@(Get-PendingTelegramDelivery $lookup)}
 if($safe.status -ceq 'PUBLISHER_OPERATOR_DEPLOYED_LOCKED'){
 $t=Invoke-RestMethod 'http://127.0.0.1:8080/api/v1/telegram/status' -NoProxy -MaximumRedirection 0 -TimeoutSec 8
 $channel=@{}

@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import in.marketbrain.configuration.MarketBrainProperties;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.util.ArrayList;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -24,10 +26,14 @@ class TelegramBotClient {
             throw new IllegalStateException(
                     "Telegram is enabled but its bot token or pairing code is missing.");
         }
+        this.longPollTimeoutSeconds = telegram.longPollTimeoutSeconds();
+        var transport = new SimpleClientHttpRequestFactory();
+        transport.setConnectTimeout(Duration.ofSeconds(5));
+        transport.setReadTimeout(Duration.ofSeconds((long) longPollTimeoutSeconds + 10));
         this.restClient = builder
+                .requestFactory(transport)
                 .baseUrl("https://api.telegram.org/bot" + telegram.botToken())
                 .build();
-        this.longPollTimeoutSeconds = telegram.longPollTimeoutSeconds();
     }
 
     List<TelegramUpdate> getUpdates(long offset) {

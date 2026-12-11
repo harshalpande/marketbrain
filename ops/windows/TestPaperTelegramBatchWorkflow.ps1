@@ -20,6 +20,10 @@ function Db($sql){
  if($sql -match "SELECT 'CLOSED'"){$trace.Add('READBACK');return 'CLOSED'}
  if($sql -match 'Lease ownership uncertain'){$trace.Add('REVOKE');if($scenario -eq 'revoke-failure'){throw 'Simulated failure'};return ''}
  if($sql -like 'SELECT count(*) FROM public.paper_approval_delivery*'){return '1'}
+ if($sql -like 'SELECT next_update_offset*'){
+  if($trace.Contains('CURSOR') -and $scenario -eq 'unrelated-update'){return '43'}
+  $trace.Add('CURSOR');return '42'
+ }
  throw 'Unexpected SQL'
 }
 function Ledger {if(($scenario -eq 'ledger-change' -and $published) -or ($scenario -eq 'expiry-ledger-change' -and $dbAttempt)){return 'different'};return 'baseline'}
@@ -27,7 +31,7 @@ function Control($command,$suffix,$expected,$bytes){
  $trace.Add("$command/$suffix")
  if($command -eq 'PUBLISH' -and $scenario -eq 'unknown-send'){throw 'Uncertain acknowledgement'}
 }
-function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE=if($ResumeExpiry -and !$dbAttempt){'PENDING'}else{'EXPIRED'}}}
+function Get-Receipts {return @{ACCEPT=if($scenario -eq 'stale'){'QUOTE_TIME_INVALID'}else{'ACCEPTED_EXECUTION_BLOCKED'};REJECT='REJECTED';EXPIRE=if($ResumeExpiry -and (!$dbAttempt -or $scenario -in 'no-update','unrelated-update')){'PENDING'}else{'EXPIRED'}}}
 try{
 '@
 $body=[scriptblock]::Create($fixture+"`n"+$source.Substring($run))
@@ -60,10 +64,15 @@ $markerCheck=$source.IndexOf('function Assert-RecoveryMarker')
 $oldDeadline='2026-12-11 07:00:00.000001+00'
 try{
  [IO.File]::WriteAllText($original,(@{runId=$BatchId;failure='SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE';telegramReceipts=@('ACCEPTED_EXECUTION_BLOCKED','REJECTED','PENDING');telegramLeaseDeadline=$oldDeadline}|ConvertTo-Json))
- foreach($scenario in 'marker-drift','expiry-ledger-change','resume'){
+ $shortBody=[scriptblock]::Create($body.ToString().Replace('Start-Sleep -Seconds 3','').Replace('TotalSeconds -lt 165','TotalSeconds -lt 0'))
+ foreach($scenario in 'marker-drift','expiry-ledger-change','no-update','unrelated-update','resume'){
   $Report=@{cleanup=@()};$trace=[Collections.Generic.List[string]]::new()
   [IO.File]::WriteAllText($fixtureMarker,$(if($scenario -eq 'marker-drift'){'wrong'}else{"$BatchId $oldDeadline"}))
-  $failed=$false;try{& $body}catch{$failed=$true}
+  $failed=$false;try{& $shortBody}catch{
+   $failed=$true
+   $expectedFailure=@{'no-update'='SUPERVISED_EXPIRY_NO_PROCESSED_UPDATE';'unrelated-update'='SUPERVISED_EXPIRY_UPDATE_WITHOUT_RECEIPT'}[$scenario]
+   if($expectedFailure -and $_.Exception.Message -cne $expectedFailure){throw}
+  }
   if($failed -ne ($scenario -ne 'resume') -or $trace.Contains('PUBLISH/--operator') -or $trace.Contains('UNLOCK/--publisher')){throw 'RECOVERY_SCOPE_FAILED'}
   if($trace.Contains('OPEN') -ne ($scenario -ne 'marker-drift') -or (Test-Path $archive) -ne ($scenario -eq 'resume')){throw 'RECOVERY_ARCHIVE_FAILED'}
   if($scenario -eq 'resume' -and ($Report.applicationState -cne 'EXPIRY_RECEIPT_AND_RECOVERY_LEDGER_VERIFIED' -or !$trace.Contains('READBACK'))){throw 'RECOVERY_EVIDENCE_FAILED'}

@@ -85,7 +85,7 @@ if($Mode -eq 'Observe'){
 '@
 $source=$source.Replace("`$ErrorActionPreference='Stop'","`$ErrorActionPreference='Stop'"+"`n"+$insertion)
 $source=$source.Replace('$result.report=$safe;$result.sourceFile=$file.Name',
- '$result.report=$safe;$result.sourceFile=$file.Name'+"`n"+' if($result.blockedRunId -or $safe.failure -ceq "SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE"){$lookup=$safe.runId;if($v.recoveryBatchId -ceq "d842f865078146839d9206da1a15f76d"){$lookup=$v.recoveryBatchId};$result.pendingDeliveries=@(Get-PendingTelegramDelivery $lookup)}')
+ '$result.report=$safe;$result.sourceFile=$file.Name'+"`n"+' if($result.blockedRunId -or $v.recoveryBatchId -or $safe.failure -ceq "SUPERVISED_TELEGRAM_RECEIPTS_INCOMPLETE"){$lookup=$safe.runId;if($v.recoveryBatchId -ceq "d842f865078146839d9206da1a15f76d"){$lookup=$v.recoveryBatchId};$result.pendingDeliveries=@(Get-PendingTelegramDelivery $lookup)}')
 $target=Join-Path $PSScriptRoot 'jobs/PaytmDenialRecovery.ps1'
 $source=$source.Replace("`r`n","`n")
 # Omit standalone explanatory comments from the transport artifact only. Parser tokens preserve
