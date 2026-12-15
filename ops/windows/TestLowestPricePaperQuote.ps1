@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-[CmdletBinding()]param([switch]$RankOnly)
+[CmdletBinding()]param([switch]$RankOnly,[switch]$TelegramPaperPilot)
 $ErrorActionPreference='Stop'
 $culture=[Globalization.CultureInfo]::InvariantCulture
 $members=@((Invoke-RestMethod 'https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv' -TimeoutSec 20) | ConvertFrom-Csv)
@@ -32,5 +32,5 @@ if($seen.Count -ne 500 -or !$eligible){throw 'Incomplete constituent price cover
 $first=$eligible|Sort-Object close,symbol|Select-Object -First 1
 Write-Host ("Matched 500/500 for {0:yyyy-MM-dd}. Lowest NSE EQ close: {1} ({2}), INR {3}." -f $date,$first.symbol,$first.isin,$first.close)
 if(!$RankOnly){
- & "$PSScriptRoot/StartPaytmSupervisedLogin.ps1" -UsePersistentGateway -TestQuotes -RequireFreshQuotes -BindReviewIdentity -QuoteSymbol $first.symbol -ExpectedPilotIsin $first.isin
+ & "$PSScriptRoot/StartPaytmSupervisedLogin.ps1" -TelegramPaperPilot:$TelegramPaperPilot -UsePersistentGateway -TestQuotes -RequireFreshQuotes -BindReviewIdentity -QuoteSymbol $first.symbol -ExpectedPilotIsin $first.isin
 }

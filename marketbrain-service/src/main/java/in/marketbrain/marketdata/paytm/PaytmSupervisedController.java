@@ -32,13 +32,23 @@ public final class PaytmSupervisedController {
         this.client=suppliedClient==null?new PaytmSupervisedClient():suppliedClient;
         this.session=new PaytmSupervisedSession(client);
     }
-    public record Start(String apiKey, String apiSecret, long vpsEpochMilliseconds, boolean verifyCallbackReplay) {
+    private PaytmSingleSharePilot.Request selectedPilot;
+    public record Start(String apiKey, String apiSecret, long vpsEpochMilliseconds, boolean verifyCallbackReplay,
+                        PaytmSingleSharePilot.Request paperPilot) {
+        public Start(String apiKey,String apiSecret,long vpsEpochMilliseconds,boolean verifyCallbackReplay) {
+            this(apiKey,apiSecret,vpsEpochMilliseconds,verifyCallbackReplay,null);
+        }
         @Override public String toString() { return "SupervisedStart[REDACTED]"; }
     }
     @PostMapping("/api/v1/paytm/supervised/start")
-    public ResponseEntity<?> start(@RequestBody Start body, HttpServletRequest request) {
+    public synchronized ResponseEntity<?> start(@RequestBody Start body, HttpServletRequest request) {
         if (!authorized(request)) return response(401).body(Map.of("status","UNAUTHORIZED"));
-        try { return response(200).body(Map.of("browserUrl",session.start(body.apiKey(), body.apiSecret(), body.vpsEpochMilliseconds(),body.verifyCallbackReplay()),"ordersEnabled",false)); }
+        selectedPilot=null;
+        try {
+            String url=session.start(body.apiKey(),body.apiSecret(),body.vpsEpochMilliseconds(),body.verifyCallbackReplay());
+            selectedPilot=body.paperPilot();
+            return response(200).body(Map.of("browserUrl",url,"ordersEnabled",false));
+        }
         catch (RuntimeException e) { return response(400).body(Map.of("status","SUPERVISED_START_REJECTED")); }
     }
     @PostMapping("/api/v1/paytm/supervised/{command:status|lock}")
@@ -48,6 +58,8 @@ public final class PaytmSupervisedController {
         return response(200).body(session.status());
     }
     public record QuoteRequest(int securityId) { }
+    synchronized boolean pilotSelected(PaytmSingleSharePilot.Request terms){return terms.equals(selectedPilot);}
+    long sessionGeneration(){return session.generation();}
     boolean hasReadSession(){return Boolean.TRUE.equals(session.status().get("readAccessVerified"));}
     Map<String,Object> readBoundQuote(int securityId){return session.quote(securityId);}
     Map<String,Object> readPaperBatchQuote(int securityId,boolean acceptance){return session.reviewQuote(securityId,acceptance);}

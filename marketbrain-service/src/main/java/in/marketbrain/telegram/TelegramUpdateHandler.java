@@ -20,6 +20,7 @@ class TelegramUpdateHandler {
     private final String pairingCode;
     private PaperApprovalCallback paperApproval;
 
+    @Autowired(required=false) private SingleSharePrompts singleShare;
     @Autowired
     TelegramUpdateHandler(TelegramBotClient client,TelegramStateStore stateStore,TelegramActionProcessor actionProcessor,
                           MarketBrainProperties properties,ObjectProvider<PaperApprovalCallback> paperApproval) {
@@ -104,6 +105,10 @@ class TelegramUpdateHandler {
         var binding = stateStore.activeBinding();
         if (binding.isEmpty() || !binding.get().matches(callback.userId(), callback.chatId())) {
             client.answerCallback(callback.callbackId(), "Unauthorized action.", true);
+            return;
+        }
+        if (callback.data()!=null && callback.data().startsWith("mb1:") && singleShare != null) {
+            client.answerCallback(callback.callbackId(),singleShare.click(callback),true);
             return;
         }
         if (callback.data()!=null && callback.data().startsWith("mbp:")) {

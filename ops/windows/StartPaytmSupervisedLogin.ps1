@@ -13,6 +13,7 @@
  [switch]$TestCallbackReplay,
  [switch]$TestTransportFailure,
  [switch]$BindReviewIdentity,
+ [switch]$TelegramPaperPilot,
  [switch]$TestTelegramReview,
  [switch]$ResumeTelegramExpiry,
  [switch]$TestTelegramReplay,
@@ -59,7 +60,7 @@ function Stop-SupervisedGateway {
 }
 function Invoke-LocalSupervised([string]$Command,$Body=$null) {
  $p=@{Uri="http://127.0.0.1:8080/api/v1/paytm/supervised/$Command";Method='Post';Headers=$headers;NoProxy=$true;TimeoutSec=40}
- if($Command -eq 'review-quote'){$p.TimeoutSec=60}
+ if($Command -eq 'review-quote' -or $Command -like 'pilot-*'){$p.TimeoutSec=60}
  if($null -ne $Body){$p.ContentType='application/json';$p.Body=($Body|ConvertTo-Json -Compress)}
  Invoke-RestMethod @p
 }
@@ -92,6 +93,10 @@ try {
  if($UsePersistentGateway -and $TestTransportFailure){throw 'SUPERVISED_PERSISTENT_FAULT_TEST_CONFLICT'}
  if($RecoverReviewedAgentTimeout -and !$GatewayOnly){throw 'SUPERVISED_GATEWAY_ONLY_REQUIRED'}
  if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','UsePersistentGateway','RecoverReviewedAgentTimeout','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
+ if($TelegramPaperPilot){
+  $allowed=@('TelegramPaperPilot','BindReviewIdentity','TestQuotes','QuoteSymbol','ExpectedPilotIsin','RequireFreshQuotes','UsePersistentGateway','OutputDirectory','ClockKeyPath')
+  if(!$ExpectedPilotIsin -or !$BindReviewIdentity -or @($PSBoundParameters.Keys|Where-Object {$_ -notin $allowed}).Count){throw 'PILOT_ARGUMENT_CONFLICT'}
+ }
  if($ExpectedPilotIsin -and (!$BindReviewIdentity -or !$QuoteSymbol)){throw 'SUPERVISED_PILOT_IDENTITY_REQUIRED'}
  if($TestTelegramReplay){if($ResumeTelegramExpiry){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'};$ResumeTelegramExpiry=$true}
  if($ResumeTelegramExpiry -and ($TestTelegramReview -or $TestQuotes -or $TestCallbackReplay -or $TestSessionRestart -or $TestSessionExpiry -or $TestTransportFailure -or $BindReviewIdentity -or $QuoteSymbol)){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'}
@@ -270,7 +275,9 @@ try {
  $handoffMs=$reply.sinceReply.ElapsedMilliseconds
  Write-Host "Applying $handoffMs ms of measured time since receiving the VPS timestamp."
  $report.clockHandoffMilliseconds=$handoffMs
- $start=Invoke-LocalSupervised 'start' @{apiKey=$apiKey;apiSecret=$apiSecret;vpsEpochMilliseconds=($clock.epochMilliseconds+$handoffMs);verifyCallbackReplay=[bool]$TestCallbackReplay}
+ $loginBody=@{apiKey=$apiKey;apiSecret=$apiSecret;vpsEpochMilliseconds=($clock.epochMilliseconds+$handoffMs);verifyCallbackReplay=[bool]$TestCallbackReplay}
+ if($TelegramPaperPilot){$loginBody.paperPilot=@{run=$id;symbol=$QuoteSymbol;isin=$ExpectedPilotIsin;securityId=$QuoteSecurityId}}
+ try{$start=Invoke-LocalSupervised 'start' $loginBody}finally{$loginBody.Clear()}
  $apiKey=$null;$apiSecret=$null
  if($start.browserUrl -cnotmatch '^http://127\.0\.0\.1:8080/paytm/supervised/browser\?code=[A-Za-z0-9_-]{43}$'){throw 'SUPERVISED_BROWSER_URL_REJECTED'}
  Start-Process $start.browserUrl
@@ -294,7 +301,38 @@ try {
   Write-Host '[70%] Same callback rejected on repeated handler consumption; exactly one token exchange attempted.'
  }
  $report.status='SUPERVISED_LOGIN_READ_PASSED_QUOTES_PENDING'
- if($TestQuotes){
+ if($TelegramPaperPilot){
+  $report.stage='SINGLE_SHARE_PAPER'
+  $terms=@{run=$id;symbol=$QuoteSymbol;isin=$ExpectedPilotIsin;securityId=$QuoteSecurityId}
+  $report.pilotReceipts=@()
+  $action='begin'
+  $watch=[Diagnostics.Stopwatch]::StartNew()
+  $lastPhase=''
+  do {
+   try {$result=Invoke-LocalSupervised "pilot-$action" $terms}
+   catch {
+    # Same run and action: server returns the saved phase after a lost response.
+    Start-Sleep -Seconds 2
+    $result=Invoke-LocalSupervised "pilot-$action" $terms
+   }
+   if($result.run -cne $id -or $result.ordersEnabled -ne $false){throw 'PILOT_UNEXPECTED_RESPONSE'}
+   if($result.phase -cne $lastPhase){
+    if($result.observedEpochMilliseconds -gt 0){$report.quotesTested=$true}
+    $report.pilotReceipts+= $result
+    Save-SupervisedReport
+    Write-Host "[85%] Paper pilot: $($result.phase) | holding $($result.holding) | simulated buy/sell paise $($result.buyPaise)/$($result.sellPaise)"
+    $lastPhase=$result.phase
+   }
+   Write-Progress -Activity 'One-share Telegram paper rehearsal' -Status "$lastPhase, $([int]$watch.Elapsed.TotalSeconds)s" -PercentComplete 85
+   if($result.phase -ceq 'RECONCILED'){break}
+   if($result.phase -ceq 'BOUGHT'){$action='sell';continue}
+   if($result.phase -cnotin 'BUY_PENDING','SELL_PENDING'){throw "PILOT_$lastPhase"}
+   $action='poll'
+   Start-Sleep -Seconds 2
+  }while($watch.Elapsed.TotalSeconds -lt 260)
+  if($lastPhase -cne 'RECONCILED' -or $result.holding -ne 0 -or $result.feesPaise -ne 4 -or $result.cashChangePaise -ne ($result.sellPaise-$result.buyPaise-4)){throw 'PILOT_RECONCILIATION_INCOMPLETE'}
+  $report.status='SINGLE_SHARE_TELEGRAM_PAPER_RECONCILED'
+ }elseif($TestQuotes){
   $report.stage='QUOTES';$report.quoteSamples=@();Save-SupervisedReport
   $sampleCount=if($TestTransportFailure){2}else{3}
   Write-Host "[80%] Reading $sampleCount NSE EQUITY quote samples, five seconds apart. Diagnostic only; current membership remains unverified."
@@ -363,7 +401,7 @@ try {
 }catch{
  $report.status='REVIEW_REQUIRED'
  # Do not retain HTTP bodies, exception dumps, API keys or callback URLs in shareable evidence.
- $report.failure=if($_.Exception.Message -cmatch '^(SUPERVISED|CLOCK_LOGIN)_[A-Z0-9_]{1,85}$'){$_.Exception.Message}else{'SUPERVISED_STEP_FAILED'}
+ $report.failure=if($_.Exception.Message -cmatch '^(SUPERVISED|CLOCK_LOGIN|PILOT)_[A-Z0-9_]{1,85}$'){$_.Exception.Message}else{'SUPERVISED_STEP_FAILED'}
 }finally{
  if($loginStarted){try{$locked=Invoke-LocalSupervised 'lock';if($locked.status -ne 'LOCKED'){throw 'lock'};$report.cleanup+='APPLICATION_LOCKED'}catch{$report.cleanup+='APPLICATION_LOCK_FAILED'}}
  if($persistentVerified -and $report.cleanup -notcontains 'APPLICATION_LOCK_FAILED'){

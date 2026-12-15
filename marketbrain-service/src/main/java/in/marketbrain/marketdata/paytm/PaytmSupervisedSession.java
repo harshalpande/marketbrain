@@ -21,6 +21,8 @@ public final class PaytmSupervisedSession implements AutoCloseable {
     private String launchCode, key, secret, readToken;
     private String state = "LOCKED";
     private String failure = "NONE";
+    private long generation;
+    synchronized long generation() { return generation; }
     private int quoteCalls;
     private boolean referenceUsed, acceptanceUsed;
     private boolean verifyReplay, replayVerified;
@@ -161,6 +163,7 @@ public final class PaytmSupervisedSession implements AutoCloseable {
         try { clock.instant(); } catch (RuntimeException e) { failure="SUPERVISED_SESSION_EXPIRED";close(); throw new IllegalStateException("SUPERVISED_SESSION_EXPIRED"); }
     }
     @Override public synchronized void close() {
+        generation++;
         quoteCalls=0;referenceUsed=false;acceptanceUsed=false;nextQuote=null;
         key = null; secret = null; readToken = null; launchCode = null; challenge = null; preparation = null; clock = null; state = "LOCKED";
     }
