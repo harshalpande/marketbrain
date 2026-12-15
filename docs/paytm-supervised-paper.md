@@ -460,3 +460,11 @@ When a worker reports BLOCKED, the supervised report captures the saved failure 
 The 15 December gateway-account signing run 2325490e5c904675aadea5dcf87d9442 completed both signatures and removed the temporary task. For the saved LIST_IDENTITIES timeout on instance c04ec8b977c04dcbbfc83ac53395db02, use StartPaytmSupervisedLogin.ps1 -GatewayOnly -RecoverReviewedAgentTimeout. This verifies the signing receipt and disabled supervisor definition, archives the two matching failure markers under the worker lock, and uses the existing supervised startup and cleanup test. A changed incident stops recovery.
 
 The supervised launcher starts a monotonic timer when it reads the VPS response line. After validating the response, it adds the elapsed milliseconds to the sampled VPS time immediately before submitting the login start request. Reports record clockHandoffMilliseconds. The adjustment covers local handling and SSH shutdown after receipt. It does not estimate network transit time or broker clock offset.
+
+### Keeping the gateway available
+
+Ordinary supervised paper login and ranked quote runs now keep the gateway task enabled. To bring it up independently, run `StartPaytmSupervisedLogin.ps1 -GatewayOnly -UsePersistentGateway`. For the reviewed 15 December timeout on worker c664f1f438da44d9b1162e369a3bef3b, add `-RecoverReviewedAgentTimeout` during initial startup. The recorded LIST_IDENTITIES operation took 16,043 ms. The recovery validates the exact incident and the accepted signing receipt before archiving its markers.
+
+Before using a running gateway, the launcher waits up to 60 seconds for a later heartbeat and a successful supervisor proxy TLS health check after observation began. It checks ownership of the local listener and locks the application at the end of a login session. The existing supervisor reconnects following transient network failures and latches security failures. Its enabled boot trigger can start it after Windows restarts. An exclusive launcher lock serializes supervised sessions and explicit stops.
+
+Run `StartPaytmSupervisedLogin.ps1 -StopPersistentGateway` to stop the gateway and disable its boot trigger. Cold-start and transport-failure diagnostics still use the disabled baseline. A healthy transport does not renew Paytm login or enable orders.

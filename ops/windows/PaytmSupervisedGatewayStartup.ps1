@@ -68,16 +68,40 @@ function Test-SupervisedGatewayRetryBaseline([string]$Work,[string]$Previous,[st
  }
 }
 
+function Wait-SupervisedPersistentRoute([string]$Work,[string]$TaskName){
+ $path=Join-Path $Work 'status.json'
+ $first=Read-PaytmHostJson $path
+ $watch=[Diagnostics.Stopwatch]::StartNew()
+ do{
+  Start-Sleep -Seconds 2
+  if(Test-Path -LiteralPath (Join-Path $Work 'blocked.json')){throw 'SUPERVISED_GATEWAY_BLOCKED'}
+  if((Get-ScheduledTask -TaskName $TaskName -TaskPath '\').State -ne 'Running'){throw 'SUPERVISED_PERSISTENT_TASK_STOPPED'}
+  $v=Read-PaytmHostJson $path
+  if($v.instanceId -cne $first.instanceId){$first=$v;continue}
+  if($v.installationId -cne 'ea8b91471cf048aa97a0f6b939b355c7' -or $v.instanceId -cnotmatch '^[a-f0-9]{32}$'){throw 'SUPERVISED_PERSISTENT_IDENTITY_CHANGED'}
+  if($v.phase -ceq 'BLOCKED'){throw 'SUPERVISED_GATEWAY_BLOCKED'}
+  if((Get-SupervisedGatewayStartupDecision $v '' 'Running') -cne 'READY' -or
+     $v.denialsVerified -ne $true -or $v.childProcessId -le 0 -or $v.sequence -le $first.sequence -or
+     $null -eq $v.transportState.lastHealthSeconds -or $v.transportState.lastHealthSeconds -le $first.elapsedSeconds){continue}
+  $rows=@(Get-NetTCPConnection -State Listen -LocalPort 18889 -ErrorAction Stop)
+  if($rows.Count -ne 1 -or $rows[0].LocalAddress -cne '127.0.0.1' -or $rows[0].OwningProcess -ne $v.childProcessId){throw 'SUPERVISED_PERSISTENT_LISTENER_CHANGED'}
+  return
+ }while($watch.Elapsed.TotalSeconds -lt 60)
+ throw 'SUPERVISED_PERSISTENT_ROUTE_NOT_VERIFIED'
+}
+
 function Add-SupervisedGatewayTrace($Report,[int]$Attempt,[int]$Seconds,[string]$Reason){
  $entry="${Attempt}_${Seconds}_${Reason}"
  $Report.gatewayTrace=@($Report.gatewayTrace|Where-Object {$_}|Select-Object -Last 39)+@($entry)
 }
 
 function Move-SupervisedReviewedAgentMarkers([string]$Work){
- $instance='c04ec8b977c04dcbbfc83ac53395db02'
+ $reviewed=@{'c04ec8b977c04dcbbfc83ac53395db02'=12581;'c664f1f438da44d9b1162e369a3bef3b'=16043}
  $installation='ea8b91471cf048aa97a0f6b939b355c7'
  $lease=[IO.File]::Open((Assert-PaytmAccountPath (Join-Path $Work 'instance.lock')),'Open','Read','None')
  try{
+  $instance=(Read-PaytmHostJson (Assert-PaytmAccountPath (Join-Path $Work 'status.json'))).instanceId
+  if(!$instance -or !$reviewed.ContainsKey($instance)){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
   $moves=[ordered]@{}
   foreach($name in 'status','startup-failure','blocked'){
    $path=Assert-PaytmAccountPath (Join-Path $Work "$name.json")
@@ -94,7 +118,7 @@ function Move-SupervisedReviewedAgentMarkers([string]$Work){
    if($v.instanceId -cne $instance -or $v.failure -cne 'HOST_AGENT_UNAVAILABLE'){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
    if($name -ne 'blocked' -and ($v.installationId -cne $installation -or $v.ordersEnabled -ne $false -or
       $v.agentProbe.operation -cne 'LIST_IDENTITIES' -or $v.agentProbe.classification -cne 'TIMEOUT' -or
-      $v.agentProbe.elapsedMilliseconds -ne 12581)){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
+      $v.agentProbe.elapsedMilliseconds -ne $reviewed[$instance])){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
    if($name -eq 'status' -and $v.phase -cne 'BLOCKED'){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
   }
   # Same-directory renames preserve the originals. Move the blocking marker last.

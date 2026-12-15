@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/PaytmSupervisedGatewayStartup.ps1"
 $source=[IO.File]::ReadAllText("$PSScriptRoot/StartPaytmSupervisedLogin.ps1")
 $start=$source.IndexOf(' $startupLimit=')
-$end=$source.IndexOf(' $report.gatewayStartup.ready=$true',$start)
+$end=$source.IndexOf(' } # cold startup',$start)
 $body=$source.Substring($start,$end-$start).Replace('[Diagnostics.Stopwatch]::StartNew()','$fakeClock')
 $waitLoop=[scriptblock]::Create($body)
 $previous='a'*32

@@ -2,11 +2,13 @@
 $ErrorActionPreference='Stop'
 foreach($file in 'PaytmGatewayAccount','PaytmSupervisorHost','PaytmSupervisedGatewayStartup'){. "$PSScriptRoot/$file.ps1"}
 $instance='c04ec8b977c04dcbbfc83ac53395db02'
-foreach($scenario in 'recover','resume','newer','held'){
+foreach($scenario in 'recover','resume','newer','held','repeatTimeout'){
+ $instance=if($scenario -eq 'repeatTimeout'){'c664f1f438da44d9b1162e369a3bef3b'}else{'c04ec8b977c04dcbbfc83ac53395db02'}
  $work=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))
  $held=$null
  try{
   $state=@{instanceId=$instance;failure='HOST_AGENT_UNAVAILABLE';installationId='ea8b91471cf048aa97a0f6b939b355c7';ordersEnabled=$false;phase='BLOCKED';agentProbe=@{operation='LIST_IDENTITIES';classification='TIMEOUT';elapsedMilliseconds=12581}}
+  if($scenario -eq 'repeatTimeout'){$state.agentProbe.elapsedMilliseconds=16043}
   $json=$state|ConvertTo-Json
   foreach($name in 'status','startup-failure','blocked'){[IO.File]::WriteAllText((Join-Path $work "$name.json"),$json)}
   $lock=Join-Path $work 'instance.lock'

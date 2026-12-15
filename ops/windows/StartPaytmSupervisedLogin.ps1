@@ -3,6 +3,8 @@
 [CmdletBinding()]param(
  [switch]$TestQuotes,
  [switch]$GatewayOnly,
+ [switch]$UsePersistentGateway,
+ [switch]$StopPersistentGateway,
  [switch]$RecoverReviewedAgentTimeout,
  [switch]$ReadGatewayFailure,
  [switch]$RequireFreshQuotes,
@@ -36,6 +38,7 @@ $null=New-Item -ItemType Directory -Force -Path $OutputDirectory
 $path=Join-Path $OutputDirectory "paytm-supervised-login-$id.json"
 $report=[ordered]@{version=1;runId=$id;status='REVIEW_REQUIRED';stage='PREPARATION';failure=$null;cleanup=@();elapsedSeconds=0;clockSource='VPS_ANCHORED_MONOTONIC';vpsAccuracyAssumed=$true;windowsClockGate=$false;readAccessVerified=$false;quotesTested=$false;ordersEnabled=$false}
 $taskName='MarketBrain-Gateway-Supervisor-v1';$gatewayStarted=$false;$headers=$null;$loginStarted=$false
+$persistentVerified=$false;$operationLease=$null
 function Save-SupervisedReport {
  $report.elapsedSeconds=$timer.Elapsed.TotalSeconds
  [IO.File]::WriteAllText(($path+'.tmp'),($report|ConvertTo-Json -Depth 6 -Compress))
@@ -72,8 +75,23 @@ try {
   $report.status='GATEWAY_FAILURE_EVIDENCE_CAPTURED'
   return
  }
+ $gatewayRoot='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
+ $lockPath=Assert-PaytmAccountPath (Join-Path $gatewayRoot 'supervised-operation.lock')
+ try{$operationLease=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')}catch [IO.IOException]{throw 'SUPERVISED_OPERATION_LOCK_UNAVAILABLE'}
+ if($StopPersistentGateway){
+  if(@($PSBoundParameters.Keys|Where-Object {$_ -notin 'StopPersistentGateway','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
+  . "$PSScriptRoot/PaytmSupervisorInstallation.ps1"
+  $task=Get-ScheduledTask -TaskName $taskName -TaskPath '\'
+  Assert-PaytmHostTask $task 'ea8b91471cf048aa97a0f6b939b355c7' ([bool]$task.Settings.Enabled)
+  if(!(Stop-SupervisedGateway)){throw 'SUPERVISED_PERSISTENT_STOP_FAILED'}
+  $report.stage='GATEWAY';$report.status='GATEWAY_STOPPED_DISABLED';return
+ }
+ if(!$PSBoundParameters.ContainsKey('UsePersistentGateway') -and !$GatewayOnly -and !$TestTransportFailure -and !$TestSessionExpiry -and !$TestSessionRestart -and !$TestCallbackReplay -and !$TestTelegramReview -and !$ResumeTelegramExpiry -and !$TestTelegramReplay){
+  $UsePersistentGateway=$true
+ }
+ if($UsePersistentGateway -and $TestTransportFailure){throw 'SUPERVISED_PERSISTENT_FAULT_TEST_CONFLICT'}
  if($RecoverReviewedAgentTimeout -and !$GatewayOnly){throw 'SUPERVISED_GATEWAY_ONLY_REQUIRED'}
- if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','RecoverReviewedAgentTimeout','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
+ if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','UsePersistentGateway','RecoverReviewedAgentTimeout','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
  if($ExpectedPilotIsin -and (!$BindReviewIdentity -or !$QuoteSymbol)){throw 'SUPERVISED_PILOT_IDENTITY_REQUIRED'}
  if($TestTelegramReplay){if($ResumeTelegramExpiry){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'};$ResumeTelegramExpiry=$true}
  if($ResumeTelegramExpiry -and ($TestTelegramReview -or $TestQuotes -or $TestCallbackReplay -or $TestSessionRestart -or $TestSessionExpiry -or $TestTransportFailure -or $BindReviewIdentity -or $QuoteSymbol)){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'}
@@ -114,12 +132,13 @@ try {
  $report.stage='GATEWAY';Save-SupervisedReport
  $collector=Get-ScheduledTask -TaskName 'MarketBrain-Health-Collector-v1' -ErrorAction SilentlyContinue
  if($collector -and ($collector.State -ne 'Disabled')){throw 'SUPERVISED_COLLECTOR_MUST_BE_DISABLED'}
- $task=Get-ScheduledTask -TaskName $taskName
- if($task.Description -cne 'MarketBrain locked supervisor ea8b91471cf048aa97a0f6b939b355c7' -or $task.State -ne 'Disabled'){throw 'SUPERVISED_GATEWAY_MUST_BE_STOPPED_DISABLED'}
- $gatewayRoot='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
+ $task=Get-ScheduledTask -TaskName $taskName -TaskPath '\'
+ . "$PSScriptRoot/PaytmSupervisorInstallation.ps1"
+ Assert-PaytmHostTask $task 'ea8b91471cf048aa97a0f6b939b355c7' ([bool]$task.Settings.Enabled)
+ $reuse=$UsePersistentGateway -and $task.State -eq 'Running'
+ if(!$reuse -and $task.State -ne 'Disabled' -and !($UsePersistentGateway -and $task.State -eq 'Ready')){throw 'SUPERVISED_GATEWAY_MUST_BE_STOPPED_DISABLED'}
  if((Get-Content "$gatewayRoot/control.json" -Raw|ConvertFrom-Json).mode -ne 'LOCKED' -or (Get-Content "$gatewayRoot/transport-control.json" -Raw|ConvertFrom-Json).mode -ne 'ENABLED'){throw 'SUPERVISED_GATEWAY_CONTROL'}
- if($RecoverReviewedAgentTimeout){
-  . "$PSScriptRoot/PaytmSupervisorInstallation.ps1"
+ if($RecoverReviewedAgentTimeout -and !$reuse){
   . "$PSScriptRoot/PaytmGatewayScheduledProbe.ps1"
   Assert-PaytmHostTask $task 'ea8b91471cf048aa97a0f6b939b355c7' $false
   $receiptPath=Join-Path $OutputDirectory 'paytm-scheduled-signing-20261215-125405-2325490e5c904675aadea5dcf87d9442.json'
@@ -139,6 +158,11 @@ try {
  }
  $previous=(Get-Content "$gatewayWork/status.json" -Raw|ConvertFrom-Json).instanceId
  if($previous -cnotmatch '^[a-f0-9]{32}$'){throw 'SUPERVISED_GATEWAY_BASELINE_INVALID'}
+ if($reuse){
+  $wait=[Diagnostics.Stopwatch]::StartNew()
+  $report.gatewayStartup=@{samples=@();ready=$false}
+  Add-SupervisedGatewayTrace $report 0 0 'RUNNING_INSTANCE_OBSERVED'
+ }else{
  $startupLimit=120
  $sawFresh=$false
  $gatewayStarted=$true
@@ -196,7 +220,7 @@ try {
   if($sawFresh){throw 'SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT'}
   $reason=Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments
   Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds $reason
-  if($reason -cne 'SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED' -or $attempt -ne 1){throw $reason}
+  if($UsePersistentGateway -or $reason -cne 'SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED' -or $attempt -ne 1){throw $reason}
   $report.applicationState='GATEWAY_FIRST_HOST_NO_HEARTBEAT';Save-SupervisedReport
   if(!(Stop-SupervisedGateway)){throw 'SUPERVISED_GATEWAY_RETRY_STOP_FAILED'}
   Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds 'STOP_VERIFIED'
@@ -211,6 +235,15 @@ try {
   if(!$baselineOK){throw ('SUPERVISED_RETRY_'+$observation.reason)}
   Write-Host 'No fresh gateway heartbeat. The first worker is now stopped. Retrying once.'
   $report.applicationState='GATEWAY_SECOND_START_AFTER_VERIFIED_STOP';Save-SupervisedReport
+ }
+ } # cold startup
+ if($UsePersistentGateway){
+  try{Wait-SupervisedPersistentRoute $gatewayWork $taskName}catch{
+   if(Test-Path -LiteralPath (Join-Path $gatewayWork 'blocked.json')){$null=Copy-SupervisedFailureEvidence $gatewayWork $report}
+   throw
+  }
+  Add-SupervisedGatewayTrace $report 0 0 'FRESH_PROXY_TLS_HEALTH_AND_LISTENER_VERIFIED'
+  $persistentVerified=$true
  }
  $report.gatewayStartup.ready=$true;Save-SupervisedReport
  if($GatewayOnly){
@@ -333,11 +366,14 @@ try {
  $report.failure=if($_.Exception.Message -cmatch '^(SUPERVISED|CLOCK_LOGIN)_[A-Z0-9_]{1,85}$'){$_.Exception.Message}else{'SUPERVISED_STEP_FAILED'}
 }finally{
  if($loginStarted){try{$locked=Invoke-LocalSupervised 'lock';if($locked.status -ne 'LOCKED'){throw 'lock'};$report.cleanup+='APPLICATION_LOCKED'}catch{$report.cleanup+='APPLICATION_LOCK_FAILED'}}
- if($gatewayStarted){try{
+ if($persistentVerified -and $report.cleanup -notcontains 'APPLICATION_LOCK_FAILED'){
+  $report.cleanup+='GATEWAY_LEFT_ENABLED'
+ }elseif($gatewayStarted -or $persistentVerified){try{
   if(-not (Stop-SupervisedGateway)){throw 'cleanup'}
   $report.cleanup+='GATEWAY_STOPPED_DISABLED'
  }catch{$report.cleanup+='GATEWAY_STOP_FAILED'}}
  if($known -and (Test-Path -LiteralPath $known)){Remove-Item -LiteralPath $known -Force}
+ if($operationLease){$operationLease.Dispose()}
  $apiKey=$null;$apiSecret=$null;$headers=$null;$reply=$null
  if(@($report.cleanup|Where-Object {$_ -like '*FAILED'}).Count){$report.failure='SUPERVISED_CLEANUP_FAILED';$report.status='REVIEW_REQUIRED'}
  Save-SupervisedReport;Write-Progress -Activity 'Supervised Paytm login' -Completed
