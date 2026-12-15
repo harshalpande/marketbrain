@@ -17,13 +17,13 @@ if($javaSource.Contains('"""')){throw 'REVIEW_JAVA_TEXT_BLOCK_INDENTATION'}
 # Compress the embedded fixture to keep the reviewed job within the queue size limit.
 $javaBytes=[Text.Encoding]::UTF8.GetBytes(($javaSource -replace "(?m)^[ `t]+","").Replace("`r`n","`n"))
 $buffer=[IO.MemoryStream]::new()
-$gzip=[IO.Compression.GZipStream]::new($buffer,[IO.Compression.CompressionLevel]::SmallestSize,$true)
+$gzip=[IO.Compression.BrotliStream]::new($buffer,[IO.Compression.CompressionLevel]::SmallestSize,$true)
 try{$gzip.Write($javaBytes,0,$javaBytes.Length)}finally{$gzip.Dispose()}
 $encoded=[Convert]::ToBase64String($buffer.ToArray())
 $buffer.Dispose()
 $probe+="`n"+'$gzipData=[IO.MemoryStream]::new([Convert]::FromBase64String('+"'$encoded'"+'))'+"`n"
 $probe+=@'
-$reader=[IO.StreamReader]::new([IO.Compression.GZipStream]::new($gzipData,[IO.Compression.CompressionMode]::Decompress))
+$reader=[IO.StreamReader]::new([IO.Compression.BrotliStream]::new($gzipData,[IO.Compression.CompressionMode]::Decompress))
 try{$script:deployedQualitySource=$reader.ReadToEnd()}finally{$reader.Dispose()}
 '@
 $probe+="`n"

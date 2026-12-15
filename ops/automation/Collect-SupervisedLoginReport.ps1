@@ -14,6 +14,7 @@ try{
  try{
   $stream=[IO.File]::Open($file.FullName,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
   if($stream.Length -gt 16384){throw 'REPORT_FILE_REJECTED'}
+  $result.reportSha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream));$stream.Position=0
   $reader=[IO.StreamReader]::new($stream)
   $v=$reader.ReadToEnd()|ConvertFrom-Json
  }finally{if($reader){$reader.Dispose()};if($stream){$stream.Dispose()}}
@@ -31,6 +32,15 @@ try{
  $file=Get-Item -LiteralPath (Join-Path $file.DirectoryName "paytm-supervised-login-$batchId.json")
  }
  $safe=[ordered]@{runId=$v.runId;ordersEnabled=$false}
+ if($v.status -ceq 'SINGLE_SHARE_TELEGRAM_PAPER_RECONCILED'){
+  $last=@($v.pilotReceipts)[-1]
+  if($last.phase -cne 'RECONCILED' -or $last.run -cne $v.runId -or $last.ordersEnabled -ne $false){throw 'PILOT_RECEIPT_INVALID'}
+  $safe.paperFill=@{}
+  foreach($n in 'buyPaise','sellPaise','feesPaise','cashChangePaise','holding'){
+   if($last.$n -isnot [long] -and $last.$n -isnot [int]){throw 'PILOT_AMOUNT_INVALID'}
+   $safe.paperFill[$n]=$last.$n
+  }
+ }
  if($v.telegramReceipts){$t=@($v.telegramReceipts);if($t.Count -ne 3 -or @($t|Where-Object {$_ -isnot [string] -or $_ -cnotmatch '^[A-Z_]{1,64}$'}).Count){throw 'REPORT_RECEIPTS_INVALID'};$safe.telegramReceipts=$t}
  foreach($name in @('status','stage','failure','providerFailure','clockSource','applicationState')){
   $text=[string]$v.$name
