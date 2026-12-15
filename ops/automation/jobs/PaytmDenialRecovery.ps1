@@ -1,14 +1,9 @@
 param([string]$ResultPath,[ValidateSet('Observe')][string]$Mode)
 $ErrorActionPreference='Stop'
-$r=@{test='POST_GATEWAY_TIMEOUT';ordersEnabled=$false;passed=$true}
-$r.agent=[string](Get-Service 'ssh-agent').Status
-foreach($name in 'status','startup-failure','blocked'){
- try{
-  $f=Get-Item -LiteralPath ("C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1\"+$name+'.json') -ErrorAction Stop
-  $v=Get-Content -LiteralPath $f.FullName -Raw|ConvertFrom-Json
-  $data=@{modified=$f.LastWriteTimeUtc.ToString('o')}
-  foreach($key in 'failure','stage','phase'){if($v.$key -cmatch '^[A-Z_]{1,80}$'){$data[$key]=$v.$key}}
-  $r[$name]=$data
- }catch{$r[$name]=$_.Exception.GetType().Name}
+$rows=foreach($file in (Get-ChildItem 'C:\MarketBrainData\Review\paytm-supervised-login-*.json' -File|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 8)){
+ if($file.Length -gt 16384 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){continue}
+ $v=Get-Content -LiteralPath $file.FullName -Raw|ConvertFrom-Json
+ if($v.runId -cnotmatch '^[a-f0-9]{32}$' -or $v.ordersEnabled -ne $false){continue}
+ [pscustomobject]@{run=$v.runId;time=$file.LastWriteTimeUtc.ToString('o');failure=if($v.failure -cmatch '^[A-Z0-9_]{1,100}$'){$v.failure};trace=@($v.gatewayTrace|Where-Object {$_ -cmatch '^\d_\d{1,4}_[A-Z0-9_]{1,125}$'}|Select-Object -Last 6)}
 }
-$r|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $ResultPath
+@{test='SUPERVISED_RECENT_FAILURES';passed=$true;rows=@($rows);ordersEnabled=$false}|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $ResultPath
