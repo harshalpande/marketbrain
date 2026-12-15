@@ -23,3 +23,17 @@ function Get-SupervisedPreHeartbeatFailure([string]$ActionArguments) {
  }catch{}
  return 'SUPERVISED_NO_HEARTBEAT_HOST_UNKNOWN'
 }
+
+function Test-SupervisedGatewayRetryBaseline([string]$Work,[string]$Previous,[string]$ActionArguments){
+ if(!$ActionArguments -or (Test-Path -LiteralPath (Join-Path $Work 'blocked.json')) -or
+    (Test-Path -LiteralPath (Join-Path $Work 'startup-failure.json'))){return $false}
+ $status=Get-Content -LiteralPath (Join-Path $Work 'status.json') -Raw|ConvertFrom-Json
+ if($status.instanceId -cne $Previous){return $false}
+ $hosts=@(Get-CimInstance Win32_Process -Filter "SessionId=0 AND Name='powershell.exe'" -Property CommandLine -OperationTimeoutSec 3 -ErrorAction Stop)
+ foreach($hostProcess in $hosts){
+  if(!$hostProcess.CommandLine -or $hostProcess.CommandLine.TrimEnd().EndsWith($ActionArguments,[StringComparison]::Ordinal)){return $false}
+ }
+ $lock=[IO.File]::Open((Join-Path $Work 'instance.lock'),'Open','ReadWrite','None')
+ $lock.Dispose()
+ return $true
+}

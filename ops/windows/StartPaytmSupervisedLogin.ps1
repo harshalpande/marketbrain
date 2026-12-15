@@ -105,6 +105,7 @@ try {
  $startupLimit=120
  $sawFresh=$false
  $gatewayStarted=$true
+ for($attempt=1;$attempt -le 2;$attempt++){
  $null=Enable-ScheduledTask -TaskName $taskName
  Start-ScheduledTask -TaskName $taskName
  $wait=[Diagnostics.Stopwatch]::StartNew();$ready=$false
@@ -123,9 +124,20 @@ try {
   if($decision -ceq 'READY'){$ready=$true;break}
   Write-Progress -Activity 'Supervised Paytm login' -PercentComplete 20 -Status "Starting gateway: $([int]$wait.Elapsed.TotalSeconds)/$startupLimit seconds"
  }while($wait.Elapsed.TotalSeconds -lt $startupLimit)
- if(-not $ready){
+ if($ready){break}
   if($sawFresh){throw 'SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT'}
-  throw (Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments)
+  $reason=Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments
+  if($reason -cne 'SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED' -or $attempt -ne 1){throw $reason}
+  $report.applicationState='GATEWAY_FIRST_HOST_NO_HEARTBEAT';Save-SupervisedReport
+  if(!(Stop-SupervisedGateway)){throw 'SUPERVISED_GATEWAY_RETRY_STOP_FAILED'}
+  $baselineOK=$false
+  for($i=0;$i -lt 5 -and !$baselineOK;$i++){
+   try{$baselineOK=Test-SupervisedGatewayRetryBaseline $gatewayWork $previous $task.Actions[0].Arguments}catch{$baselineOK=$false}
+   if(!$baselineOK){Start-Sleep -Seconds 1}
+  }
+  if(!$baselineOK){throw 'SUPERVISED_GATEWAY_RETRY_BASELINE_FAILED'}
+  Write-Host 'No fresh gateway heartbeat. The first worker is now stopped. Retrying once.'
+  $report.applicationState='GATEWAY_SECOND_START_AFTER_VERIFIED_STOP';Save-SupervisedReport
  }
  $report.gatewayStartup.ready=$true;Save-SupervisedReport
  Write-Host '[35%] Enter app credentials locally, then read VPS time over pinned SSH.'

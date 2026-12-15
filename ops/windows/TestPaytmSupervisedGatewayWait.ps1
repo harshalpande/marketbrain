@@ -9,28 +9,60 @@ $waitLoop=[scriptblock]::Create($body)
 $previous='a'*32
 $task=@{Actions=@(@{Arguments='fixture-runner'})}
 $gatewayWork='fixture'
+& {
+ $dir=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N')))
+ $lockPath=Join-Path $dir.FullName 'instance.lock'
+ $statusPath=Join-Path $dir.FullName 'status.json'
+ function Get-CimInstance {if($workerPresent){@{CommandLine='powershell fixture-runner'}}}
+ try{
+  [IO.File]::WriteAllText($lockPath,'')
+  [IO.File]::WriteAllText($statusPath,(@{instanceId=$previous}|ConvertTo-Json))
+  $workerPresent=$false
+  if(!(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner')){throw 'Clean baseline rejected'}
+  $workerPresent=$true
+  if(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'){throw 'Live worker accepted'}
+  $workerPresent=$false
+  if(Test-SupervisedGatewayRetryBaseline $dir.FullName ('b'*32) 'fixture-runner'){throw 'Changed instance accepted'}
+  $held=[IO.File]::Open($lockPath,'Open','ReadWrite','None')
+  try{
+   $accepted=$false
+   try{$accepted=Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'}catch [IO.IOException]{}
+   if($accepted){throw 'Held lock accepted'}
+  }finally{$held.Dispose()}
+  [IO.File]::WriteAllText((Join-Path $dir.FullName 'blocked.json'),'{}')
+  if(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'){throw 'Blocked instance accepted'}
+ }finally{
+  foreach($name in 'instance.lock','status.json','blocked.json'){[IO.File]::Delete((Join-Path $dir.FullName $name))}
+  [IO.Directory]::Delete($dir.FullName)
+ }
+}
 function Enable-ScheduledTask {}
-function Start-ScheduledTask {}
+function Start-ScheduledTask {$script:starts++;$fakeClock.Elapsed.TotalSeconds=0}
+function Stop-SupervisedGateway {$scenario -ne 'stopfailed'}
+function Test-SupervisedGatewayRetryBaseline {$scenario -ne 'baselinefailed'}
 function Get-ScheduledTask {@{State='Running'}}
 function Get-ScheduledTaskInfo {@{LastTaskResult=267009}}
 function Save-SupervisedReport {}
 function Start-Sleep {$fakeClock.Elapsed.TotalSeconds+=5}
 function Get-CimInstance {
+ if($scenario -in 'retry','twice','stopfailed','baselinefailed'){return [pscustomobject]@{Name='powershell.exe';CommandLine='powershell fixture-runner';ProcessId=55}}
  @([pscustomobject]@{Name='powershell.exe';CommandLine='powershell fixture-runner';ProcessId=55},
    [pscustomobject]@{Name='ssh-add.exe';ParentProcessId=55})
 }
 function Get-Content {
- $fresh=$scenario -ne 'stale' -and $fakeClock.Elapsed.TotalSeconds -ge 75
+ $fresh=($scenario -in 'slow','blocked','unsafe' -or ($scenario -eq 'retry' -and $starts -eq 2)) -and $fakeClock.Elapsed.TotalSeconds -ge 75
  @{instanceId=if($fresh){'b'*32}else{$previous};sequence=389;phase=if($fresh -and $scenario -eq 'blocked'){'BLOCKED'}else{'TRANSPORT_READY'};
    brokerReady=$false;ordersEnabled=($scenario -eq 'unsafe')}|ConvertTo-Json
 }
-foreach($scenario in 'slow','stale','blocked','unsafe'){
+foreach($scenario in 'slow','stale','blocked','unsafe','retry','twice','stopfailed','baselinefailed'){
+ $script:starts=0
  $fakeClock=@{Elapsed=@{TotalSeconds=0}}
  $report=@{}
  $failure=''
  try{& $waitLoop}catch{$failure=$_.Exception.Message}
- $expected=@{slow='';stale='SUPERVISED_NO_HEARTBEAT_DURING_SIGNING';blocked='SUPERVISED_GATEWAY_BLOCKED';unsafe='SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT'}
+ $expected=@{slow='';stale='SUPERVISED_NO_HEARTBEAT_DURING_SIGNING';blocked='SUPERVISED_GATEWAY_BLOCKED';unsafe='SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT';retry='';twice='SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED';stopfailed='SUPERVISED_GATEWAY_RETRY_STOP_FAILED';baselinefailed='SUPERVISED_GATEWAY_RETRY_BASELINE_FAILED'}
  if($failure -cne $expected[$scenario]){throw "Unexpected $scenario outcome: $failure"}
- if($fakeClock.Elapsed.TotalSeconds -ne $(if($scenario -in 'slow','blocked'){75}else{120})){throw 'Unexpected startup wait'}
+ if($starts -ne $(if($scenario -in 'retry','twice'){2}else{1})){throw 'Unexpected start count'}
+ if($scenario -ne 'baselinefailed' -and $fakeClock.Elapsed.TotalSeconds -ne $(if($scenario -in 'slow','blocked','retry'){75}else{120})){throw 'Unexpected startup wait'}
 }
 Write-Host 'PASS: delayed readiness, stale heartbeat, blocked instance and unsafe ready state.'
