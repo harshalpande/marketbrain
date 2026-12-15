@@ -104,6 +104,6 @@ foreach($token in @($tokens|Sort-Object {$_.Extent.StartOffset} -Descending)){
   if($source.Substring($offset-$indent,$indent) -match '^[ \t]+$'){$source=$source.Remove($offset-$indent,$indent)}
  }
 }
-if([Text.Encoding]::UTF8.GetByteCount($source) -gt 65536){throw 'SUPERVISED_REPORT_ARTIFACT_TOO_LARGE'}
+if([Text.Encoding]::UTF8.GetByteCount($source) -gt 65536){throw "SUPERVISED_REPORT_ARTIFACT_TOO_LARGE: $([Text.Encoding]::UTF8.GetByteCount($source)) bytes"}
 if($Check){if([IO.File]::ReadAllText($target).Replace("`r`n","`n") -cne $source.Replace("`r`n","`n")){throw 'SUPERVISED_REPORT_ARTIFACT_DRIFT'}}
 else{[IO.File]::WriteAllText($target,$source,[Text.UTF8Encoding]::new($false))}

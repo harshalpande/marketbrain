@@ -28,10 +28,7 @@ function Invoke-SupervisedLifecycleProbe {
   if($v.status -cne $expected -or $v.ordersEnabled -ne $false -or $v.readAccessVerified -ne $false){throw 'LIFECYCLE_STATE_REJECTED'}
  }
  try{
-  $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
-  if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'LIFECYCLE_APPLICATION_NOT_UNIQUE'}
-  $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
-  if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'LIFECYCLE_TOKEN_INVALID'}
+  $token=Get-SupervisedReadToken 'LIFECYCLE_APPLICATION_NOT_UNIQUE' 'LIFECYCLE_TOKEN_INVALID'
   $handler=[Net.Http.HttpClientHandler]::new();$handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
   $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(8);$client.MaxResponseContentBufferSize=8192
   Read-LifecycleState 'LOCKED' 'INITIAL_LOCKED'

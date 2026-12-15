@@ -34,10 +34,7 @@ function Invoke-SupervisedReviewBoundaryProbe {
  $r=@{test='DEPLOYED_REVIEW_QUOTE_BOUNDARY';passed=$false;checks=@();ordersEnabled=$false;sessionCreated=$false;failure=$null}
  $token=$null;$headers=$null
  try{
-  $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
-  if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'REVIEW_APPLICATION_NOT_UNIQUE'}
-  $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
-  if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'REVIEW_TOKEN_INVALID'}
+  $token=Get-SupervisedReadToken 'REVIEW_APPLICATION_NOT_UNIQUE' 'REVIEW_TOKEN_INVALID'
   $headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
   $base='http://127.0.0.1:8080/api/v1/paytm/supervised/'
   $state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers

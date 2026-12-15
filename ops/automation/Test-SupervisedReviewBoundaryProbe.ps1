@@ -1,5 +1,6 @@
 #Requires -Version 7.2
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/SupervisedUniverseProbe.ps1"
 . "$PSScriptRoot/SupervisedBoundaryProbe.ps1"
 $script:locked=$true;$script:requests=0;$script:bad=$false
 function Invoke-UniverseDocker {param($Arguments) if($Arguments[0] -eq 'ps'){'a'*12}else{'b'*40}}

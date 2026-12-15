@@ -38,10 +38,7 @@ function Invoke-SupervisedReviewBoundaryProbe {
 $r=@{test='DEPLOYED_REVIEW_QUOTE_BOUNDARY';passed=$false;checks=@();ordersEnabled=$false;sessionCreated=$false;failure=$null}
 $token=$null;$headers=$null
 try{
-$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
-if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'REVIEW_APPLICATION_NOT_UNIQUE'}
-$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
-if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'REVIEW_TOKEN_INVALID'}
+$token=Get-SupervisedReadToken 'REVIEW_APPLICATION_NOT_UNIQUE' 'REVIEW_TOKEN_INVALID'
 $headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
 $base='http://127.0.0.1:8080/api/v1/paytm/supervised/'
 $state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
@@ -337,14 +334,19 @@ if($value.Length -gt 4096){throw 'UNIVERSE_DOCKER_OUTPUT_REJECTED'}
 return $value.Trim()
 }finally{$p.Dispose()}
 }
+function Get-SupervisedReadToken($containerError,$tokenError){
+$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
+if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw $containerError}
+$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
+if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw $tokenError}
+return $token
+}
+
 function Invoke-SupervisedUniverseProbe {
 $r=[ordered]@{version=1;test='SUPERVISED_SAVED_UNIVERSE_PROBE';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;failure=$null}
 $token=$null;$headers=$null
 try{
-$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
-if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'UNIVERSE_APPLICATION_NOT_UNIQUE'}
-$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
-if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'UNIVERSE_LOCAL_TOKEN_INVALID'}
+$token=Get-SupervisedReadToken 'UNIVERSE_APPLICATION_NOT_UNIQUE' 'UNIVERSE_LOCAL_TOKEN_INVALID'
 $headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
 $v=Invoke-RestMethod -Uri 'http://127.0.0.1:8080/api/v1/paytm/supervised/universe-match' -Method Post -NoProxy -TimeoutSec 10 -MaximumRedirection 0 -Headers $headers -ContentType 'application/json' -Body '{"symbol":"RELIANCE"}'
 if($v.status -cnotmatch '^[A-Z_]{1,100}$' -or $v.ordersEnabled -ne $false -or $v.snapshotMatched -isnot [bool]){throw 'UNIVERSE_RESPONSE_INVALID'}
@@ -389,10 +391,7 @@ $v=$reply.content|ConvertFrom-Json
 if($v.status -cne $expected -or $v.ordersEnabled -ne $false -or $v.readAccessVerified -ne $false){throw 'LIFECYCLE_STATE_REJECTED'}
 }
 try{
-$id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
-if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'LIFECYCLE_APPLICATION_NOT_UNIQUE'}
-$token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
-if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'LIFECYCLE_TOKEN_INVALID'}
+$token=Get-SupervisedReadToken 'LIFECYCLE_APPLICATION_NOT_UNIQUE' 'LIFECYCLE_TOKEN_INVALID'
 $handler=[Net.Http.HttpClientHandler]::new();$handler.UseProxy=$false;$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
 $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[TimeSpan]::FromSeconds(8);$client.MaxResponseContentBufferSize=8192
 Read-LifecycleState 'LOCKED' 'INITIAL_LOCKED'
@@ -649,6 +648,12 @@ if($n.status -cnotmatch '^(COLLECTED|BUDGET_REACHED|PILOT_ENDED|RECENT_POLL|PROV
 $d=$n.today
 $v=@{status=$n.status;day=$n.day;observed=[long]$n.observed;requestsLast24h=[int]$n.requestsLast24h;timed=[int]$d.timedUnique;delaySecondsTotal=[long]$d.totalDelaySeconds}
 foreach($k in 'unique','duplicates','failures','maxDelaySeconds','watch_QUEUED','watch_FILTERED','watch_GROUPED','watch_UNAVAILABLE'){$v[$k]=[long]$d.$k}
+foreach($k in 'INVALID_URL','STALE_ARTICLE','PUBLICATION_TIME','SOURCE_URL','ENTITY_AMBIGUOUS','EXCHANGE','HEADLINE_UNCERTAIN','EVENT_UNSUPPORTED','MEMBERSHIP','SUBJECT_MISMATCH','ISSUER_EVENT_MATCH','CLASSIFICATION_FAILED','GROUPED_EVENT','invalid'){
+if($null -ne $d.$k){$v[$k]=[long]$d.$k}
+}
+foreach($ext in 'json','sent','sending','invalid','expired','unconfirmed'){
+if($n.delivery){$v["delivery_$ext"]=[int]$n.delivery.$ext}
+}
 $result.newsCoverage=$v
 }catch{$result.newsCoverage=@{status='REPORT_UNAVAILABLE'}}
 }
@@ -665,6 +670,7 @@ $result.reportSha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::Hash
 $reader=[IO.StreamReader]::new($stream)
 $v=$reader.ReadToEnd()|ConvertFrom-Json
 }finally{if($reader){$reader.Dispose()};if($stream){$stream.Dispose()}}
+$props=$v.PSObject.Properties
 if($v.version -ne 1 -or $v.runId -cnotmatch '^[a-f0-9]{32}$' -or $v.ordersEnabled -ne $false){throw 'REPORT_SCOPE_REJECTED'}
 if($index -eq 1){
 if($v.runId -cne $batchId){throw 'PENDING_REPORT_ID_MISMATCH'}
@@ -700,7 +706,7 @@ if($v.$name -isnot [bool]){throw 'REPORT_FIELD_REJECTED'};$safe[$name]=$v.$name
 $safe.cleanup=@($v.cleanup|ForEach-Object {if($_ -cnotmatch '^[A-Z_]{1,80}$'){throw 'REPORT_FIELD_REJECTED'};$_})
 foreach($n in 'elapsedSeconds','clockHandoffMilliseconds'){if($null -ne $v.$n){$safe[$n]=[double]$v.$n}}
 if($v.gatewayTrace){$safe.gatewayTrace=@($v.gatewayTrace|Select-Object -Last 40|Where-Object {$_ -is [string] -and $_ -cmatch '^\d_\d{1,4}_[A-Z0-9_]{1,125}$'})}
-if($v.PSObject.Properties['gatewayStartup']){
+if($props['gatewayStartup']){
 $g=$v.gatewayStartup
 if($g.ready -isnot [bool] -or @($g.samples).Count -gt 20){throw 'REPORT_GATEWAY_REJECTED'}
 $safe.gatewayStartup=@{ready=$g.ready;samples=@($g.samples|ForEach-Object {
@@ -708,7 +714,7 @@ if($_.phase -cnotmatch '^[A-Z_]{1,60}$' -or $_.taskState -cnotin @('Unknown','Di
 @{seconds=[double]$_.seconds;newInstance=$_.newInstance;phase=[string]$_.phase;sequence=[long]$_.sequence;taskState=[string]$_.taskState;taskResult=[long]$_.taskResult}
 })}
 }
-if($v.PSObject.Properties['identityBinding']){
+if($props['identityBinding']){
 $b=$v.identityBinding
 if($b.status -cnotmatch '^[A-Z0-9_]{1,100}$' -or $b.reviewEligible -isnot [bool] -or $b.ordersEnabled -ne $false){throw 'REPORT_IDENTITY_REJECTED'}
 $safe.identityBinding=@{status=$b.status;reviewEligible=$b.reviewEligible;ordersEnabled=$false}
@@ -719,21 +725,21 @@ foreach($n in $patterns.Keys){if([string]$x.$n -cnotmatch $patterns[$n]){throw '
 if($x.providerIsinVerified -ne $false){throw 'REPORT_IDENTITY_REJECTED'};$safe.identityBinding.identity.providerIsinVerified=$false
 }
 }
-if($v.PSObject.Properties['quoteBatch']){
+if($props['quoteBatch']){
 $x=$v.quoteBatch
 if($x.status -notin @('THREE_FRESH_MAPPED_QUOTES','FRESHNESS_PENDING') -or $x.passed -isnot [bool] -or $x.strictFreshRequired -isnot [bool] -or $x.ordersEnabled -ne $false -or $x.sampleCount -ne 3){throw 'REPORT_BATCH_REJECTED'}
 foreach($n in @('freshCount','staleCount','missingCount')){if([string]$x.$n -cnotmatch '^[0-3]$'){throw 'REPORT_BATCH_REJECTED'}}
 if(($x.freshCount+$x.staleCount+$x.missingCount) -ne 3 -or [string]$x.securityId -cnotmatch '^[1-9][0-9]{0,7}$'){throw 'REPORT_BATCH_REJECTED'}
 $safe.quoteBatch=@{status=$x.status;passed=$x.passed;strictFreshRequired=$x.strictFreshRequired;sampleCount=3;freshCount=[int]$x.freshCount;staleCount=[int]$x.staleCount;missingCount=[int]$x.missingCount;securityId=[int]$x.securityId;ordersEnabled=$false}
 }
-if($v.PSObject.Properties['callbackReplay']){
+if($props['callbackReplay']){
 $x=$v.callbackReplay
 if($x.requested -isnot [bool] -or $x.verified -isnot [bool] -or $x.exchangeAttempts -ne 1){throw 'REPORT_REPLAY_REJECTED'}
 $safe.callbackReplay=@{requested=$x.requested;verified=$x.verified;exchangeAttempts=1}
 }
 $flags=@{transportFailure=@('gatewayStopped','transportRejected','sessionLocked','subsequentQuoteRejected');sessionRestart=@('authenticatedBeforeRestart','restartAttempted','sameContainer','startChanged','lockedAfterRestart','quoteRejected');sessionExpiry=@('quoteLimitRejected','authenticatedBeforeWait','expiryObserved','postExpiryQuoteRejected')}
 foreach($key in $flags.Keys){
-if(!$v.PSObject.Properties[$key]){continue}
+if(!$props[$key]){continue}
 $reason=@{transportFailure='REPORT_TRANSPORT_REJECTED';sessionRestart='REPORT_RESTART_REJECTED';sessionExpiry='REPORT_EXPIRY_REJECTED'}[$key]
 $x=$v.$key
 if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw $reason}
@@ -742,7 +748,7 @@ foreach($n in @('passed')+$flags[$key]){if($x.$n -isnot [bool]){throw $reason};$
 if($key -eq 'sessionExpiry' -and ($row.elapsedSeconds -lt 0 -or $row.elapsedSeconds -gt 1800)){throw 'REPORT_EXPIRY_REJECTED'}
 $safe[$key]=$row
 }
-if($v.PSObject.Properties['universeMatch']){
+if($props['universeMatch']){
 $u=$v.universeMatch
 if($u.status -cnotmatch '^[A-Z_]{1,100}$' -or $u.ordersEnabled -ne $false -or $u.snapshotMatched -isnot [bool]){throw 'REPORT_UNIVERSE_REJECTED'}
 $safe.universeMatch=[ordered]@{status=[string]$u.status;snapshotMatched=$u.snapshotMatched;ordersEnabled=$false}
@@ -750,12 +756,12 @@ $patterns=@{symbol='^[A-Z0-9][A-Z0-9&-]{0,29}$';snapshotId='^[a-f0-9-]{36}$';obs
 foreach($n in $patterns.Keys){if($u.PSObject.Properties[$n]){if([string]$u.$n -cnotmatch $patterns[$n]){throw 'REPORT_UNIVERSE_REJECTED'};$safe.universeMatch[$n]=$u.$n}}
 foreach($n in @('currentMembershipVerified','providerIsinVerified')){if($u.PSObject.Properties[$n]){if($u.$n -isnot [bool] -or $u.$n){throw 'REPORT_UNIVERSE_REJECTED'};$safe.universeMatch[$n]=$false}}
 }
-if($v.PSObject.Properties['quoteMapping']){
+if($props['quoteMapping']){
 $m=$v.quoteMapping
 if($m.symbol -cnotmatch '^[A-Z0-9][A-Z0-9&-]{0,29}$' -or [string]$m.securityId -cnotmatch '^[1-9][0-9]{0,7}$' -or $m.sha256 -cnotmatch '^[A-F0-9]{64}$' -or $m.exchange -cne 'NSE' -or $m.series -cne 'EQ' -or $m.segment -cne 'E' -or $m.instrumentType -cne 'ES' -or $m.source -cne 'PAYTM_PUBLIC_EQUITY_MASTER' -or $m.localUniverseVerified -ne $false){throw 'REPORT_MAPPING_REJECTED'}
 $safe.quoteMapping=@{symbol=[string]$m.symbol;securityId=[int]$m.securityId;exchange='NSE';series='EQ';segment='E';instrumentType='ES';source='PAYTM_PUBLIC_EQUITY_MASTER';sha256=[string]$m.sha256;localUniverseVerified=$false}
 }
-if($v.PSObject.Properties['quoteSamples']){
+if($props['quoteSamples']){
 if(@($v.quoteSamples).Count -gt 3){throw 'REPORT_FIELD_REJECTED'}
 $safe.quoteSamples=@($v.quoteSamples|ForEach-Object {
 $q=$_;$s=[ordered]@{}
@@ -770,9 +776,9 @@ if($q.ordersEnabled -ne $false -or $q.mappingVerified -ne $false){throw 'REPORT_
 $s
 })
 }
-if($v.PSObject.Properties['failureLine']){$safe.failureLine=[int]$v.failureLine}
-if($v.PSObject.Properties['deploymentAttempted']){$safe.deploymentAttempted=($v.deploymentAttempted -eq $true)}
-if($v.PSObject.Properties['commands']){
+if($props['failureLine']){$safe.failureLine=[int]$v.failureLine}
+if($props['deploymentAttempted']){$safe.deploymentAttempted=($v.deploymentAttempted -eq $true)}
+if($props['commands']){
 $safe.commands=@($v.commands|ForEach-Object {
 if($_.stage -cnotmatch '^[A-Z_]{1,60}$'){throw 'REPORT_FIELD_REJECTED'}
 @{stage=$_.stage;exitCode=[int]$_.exitCode;elapsedSeconds=[double]$_.elapsedSeconds}

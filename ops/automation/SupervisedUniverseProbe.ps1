@@ -15,14 +15,19 @@ function Invoke-UniverseDocker([string[]]$Arguments) {
   return $value.Trim()
  }finally{$p.Dispose()}
 }
+function Get-SupervisedReadToken($containerError,$tokenError){
+ $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
+ if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw $containerError}
+ $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
+ if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw $tokenError}
+ return $token
+}
+
 function Invoke-SupervisedUniverseProbe {
  $r=[ordered]@{version=1;test='SUPERVISED_SAVED_UNIVERSE_PROBE';passed=$false;ordersEnabled=$false;brokerCredentialsUsed=$false;failure=$null}
  $token=$null;$headers=$null
  try{
-  $id=Invoke-UniverseDocker -Arguments @('ps','-q','--filter','label=com.docker.compose.service=marketbrain-service','--filter','status=running')
-  if($id -cnotmatch '^[a-f0-9]{12,64}$'){throw 'UNIVERSE_APPLICATION_NOT_UNIQUE'}
-  $token=Invoke-UniverseDocker -Arguments @('exec',$id,'printenv','MARKETBRAIN_PAPER_READ_TOKEN')
-  if($token -cnotmatch '^[A-Za-z0-9_-]{32,128}$'){throw 'UNIVERSE_LOCAL_TOKEN_INVALID'}
+  $token=Get-SupervisedReadToken 'UNIVERSE_APPLICATION_NOT_UNIQUE' 'UNIVERSE_LOCAL_TOKEN_INVALID'
   $headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
   $v=Invoke-RestMethod -Uri 'http://127.0.0.1:8080/api/v1/paytm/supervised/universe-match' -Method Post -NoProxy -TimeoutSec 10 -MaximumRedirection 0 -Headers $headers -ContentType 'application/json' -Body '{"symbol":"RELIANCE"}'
   if($v.status -cnotmatch '^[A-Z_]{1,100}$' -or $v.ordersEnabled -ne $false -or $v.snapshotMatched -isnot [bool]){throw 'UNIVERSE_RESPONSE_INVALID'}

@@ -8,7 +8,7 @@ try {
  $null=New-Item -Type Directory $newsRoot
  $newsPath=Join-Path $newsRoot 'latest.json'
  $source=$source.Replace('Join-Path $env:LOCALAPPDATA ''MarketBrainMarketaux/latest.json''',"'$newsPath'")
- @{day='2026-12-15';status='COLLECTED';requestsLast24h=2;observed=1797370000;today=@{unique=2;duplicates=1;failures=0;timedUnique=2;totalDelaySeconds=40;maxDelaySeconds=30};secret='MUST_NOT_LEAVE'}|ConvertTo-Json|Set-Content $newsPath
+ @{day='2026-12-15';status='COLLECTED';requestsLast24h=2;observed=1797370000;delivery=@{sent=1;otherSecret=99};today=@{HEADLINE_UNCERTAIN=1;unique=2;duplicates=1;failures=0;timedUnique=2;totalDelaySeconds=40;maxDelaySeconds=30};secret='MUST_NOT_LEAVE'}|ConvertTo-Json|Set-Content $newsPath
  $script=[scriptblock]::Create($source)
  $run='a'*32;$file=Join-Path $dir "paytm-supervised-login-$run.json";$output=Join-Path $dir 'result.json'
  $fixture=@{version=1;runId=$run;ordersEnabled=$false;status='SUPERVISED_QUOTE_CAPTURED_FRESHNESS_PENDING';stage='QUOTES';readAccessVerified=$true;quotesTested=$true;windowsClockGate=$false;vpsAccuracyAssumed=$true;cleanup=@('APPLICATION_LOCKED','GATEWAY_STOPPED_DISABLED');elapsedSeconds=123;quoteSamples=@(@{status='STALE_QUOTE';securityId=3456;lastPrice=423.75;rawTradeTime=1479700000;ageMilliseconds=20000;fresh=$false;mappingVerified=$false;ordersEnabled=$false;secret='MUST_NOT_LEAVE'})}
@@ -26,7 +26,7 @@ try {
  [IO.File]::WriteAllText($file,($fixture|ConvertTo-Json -Depth 6))
  & $script -ResultPath $output -Mode Observe
  $text=[IO.File]::ReadAllText($output);$r=$text|ConvertFrom-Json
- if($r.newsCoverage.unique -ne 2 -or $r.newsCoverage.maxDelaySeconds -ne 30){throw 'NEWS_PROJECTION_FAILED'}
+ if($r.newsCoverage.delivery_sent -ne 1 -or $r.newsCoverage.HEADLINE_UNCERTAIN -ne 1 -or $r.newsCoverage.unique -ne 2 -or $r.newsCoverage.maxDelaySeconds -ne 30){throw 'NEWS_PROJECTION_FAILED'}
  if(-not $r.report.gatewayStartup.ready -or $r.report.gatewayStartup.samples[0].sequence -ne 4){throw 'GATEWAY_REPORT_FIXTURE_FAILED'}
  if($r.report.gatewayTrace.Count -ne 1 -or $r.report.gatewayTrace[0] -cne '1_125_LOCK_HRESULT_80070020'){throw 'TRACE_COLLECTION_FAILED'}
  if(-not $r.passed -or $r.report.quoteSamples.Count -ne 1 -or $r.report.quoteSamples[0].status -ne 'STALE_QUOTE' -or $text.Contains('MUST_NOT_LEAVE')){throw 'QUOTE_REPORT_FIXTURE_FAILED'}

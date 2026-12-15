@@ -41,7 +41,7 @@ function Request-MarketauxArticles([Security.SecureString]$Secret){
   return $payload.data
  }finally{if($response){$response.Dispose()};$client.Dispose()}
 }
-function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[scriptblock]$NewsWatch,[scriptblock]$Clock={ [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }){
+function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[scriptblock]$NewsWatch,[scriptblock]$Clock={ [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() },[string]$WatchInbox){
  $null=[IO.Directory]::CreateDirectory($Root)
  $lock=[IO.File]::Open((Join-Path $Root 'coverage.lock'),'OpenOrCreate','ReadWrite','None')
  try{
@@ -66,15 +66,30 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
     $items=@(& $Fetch)
     if($items.Count -gt 3){throw 'MARKETAUX_UNEXPECTED_RESPONSE'}
     $seen=[long](& $Clock);$count=$items.Count
+    $index=0
     foreach($item in $items){
+     $index++
      $url=$null
-     if(![Uri]::TryCreate([string]$item.url,[UriKind]::Absolute,[ref]$url) -or $url.Scheme -notin 'https','http'){$d.invalid++;continue}
+     if(![Uri]::TryCreate([string]$item.url,[UriKind]::Absolute,[ref]$url) -or $url.Scheme -notin 'https','http'){
+      $d.invalid++
+      if($NewsWatch -and !$AccessCheck){
+       if(!$s.invalidItems){$s.invalidItems=@{}}
+       $s.invalidItems["$now-$index"]=@{firstSeen=$seen;articleId=([string]$item.uuid -as [guid]);ruleVersion=1;decision='SKIP';reason='INVALID_URL'}
+       $d.INVALID_URL=1+[int]$d.INVALID_URL
+      }
+      continue
+     }
      $key=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($url.GetLeftPart([UriPartial]::Path)+$url.Query)))
      $uuid=[guid]::Empty
      $hasId=[guid]::TryParse([string]$item.uuid,[ref]$uuid) -and $uuid -ne [guid]::Empty
      if($hasId -and $s.providerIds.Contains($uuid.ToString())){$key=$s.providerIds[$uuid.ToString()]}
      if($hasId){$s.providerIds[$uuid.ToString()]=$key}
-     if($s.articles.Contains($key)){$d.duplicates++;continue}
+     if($s.articles.Contains($key)){
+      $original=$s.articles[$key]
+      $original.repeatCount=1+[int]$original.repeatCount
+      $original.lastSeen=$seen
+      $d.duplicates++;continue
+     }
      $pub=[DateTimeOffset]::MinValue
      $published=if([DateTimeOffset]::TryParse([string]$item.published_at,[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$pub)){$pub.ToUnixTimeSeconds()}else{$null}
      $symbols=@($item.entities|Where-Object {$_.country -ieq 'in' -and $_.symbol -cmatch '^[A-Z0-9][A-Z0-9&.:-]{0,31}$'}|ForEach-Object {$_.symbol}|Sort-Object -Unique|Select-Object -First 20)
@@ -84,10 +99,15 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
       $d.maxDelaySeconds=[Math]::Max([long]$d.maxDelaySeconds,[long]$delay)
      }
      if($NewsWatch -and !$AccessCheck){
+      $audit=@{ruleVersion=1;articleId=if($hasId){$uuid.ToString()}else{$key};source=if(!$url.UserInfo -and $url.AbsoluteUri.Length -le 1500){$url.AbsoluteUri}else{$null}}
       try{
-       $decision=& $NewsWatch $item $url $published $seen
+       $decision=& $NewsWatch $item $url $published $seen $audit
        if($decision -notin 'FILTERED','GROUPED','QUEUED'){throw 'WATCH_DECISION_INVALID'}
-      }catch{$decision='UNAVAILABLE'}
+      }catch{$decision='UNAVAILABLE';$audit.reason='CLASSIFICATION_FAILED'}
+      $audit.decision=switch($decision){'QUEUED'{'WATCH'} 'UNAVAILABLE'{'ERROR'} default{'SKIP'}}
+      if($decision -eq 'GROUPED'){$audit.reason='GROUPED_EVENT'}
+      $s.articles[$key].audit=$audit
+      if($audit.reason){$d[$audit.reason]=1+[int]$d[$audit.reason]}
       $field="watch_$decision";$d[$field]=1+[int]$d[$field]
      }
     }
@@ -101,6 +121,17 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
   }
   Write-MarketauxJson $statePath $s
   $report=@{version=1;status=$status;observed=$now;day=$day;requestsLast24h=$s.requests.Count;articleResults=$count;today=$d}
+  if($WatchInbox){
+   $report.delivery=@{}
+   $date=$day.Replace('-','')
+   if([IO.Directory]::Exists($WatchInbox)){
+    foreach($file in [IO.Directory]::EnumerateFiles($WatchInbox,"*-$date.*")){
+     if([IO.Path]::GetFileName($file) -cmatch "^IN[A-Z0-9]{9}[0-9]-(?:CONTRACT_AWARD|EARNINGS)-$date\.(json|sent|sending|expired|invalid|unconfirmed)$"){
+      $ext=$Matches[1];$report.delivery[$ext]=1+[int]$report.delivery[$ext]
+     }
+    }
+   }
+  }
   Write-MarketauxJson (Join-Path $Root 'latest.json') $report
   Write-MarketauxJson (Join-Path $Root "day-$day.json") $report
   return $report

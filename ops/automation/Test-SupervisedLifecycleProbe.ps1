@@ -1,5 +1,6 @@
 #Requires -Version 7.2
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/SupervisedUniverseProbe.ps1"
 . "$PSScriptRoot/SupervisedLifecycleProbe.ps1"
 function Invoke-UniverseDocker([string[]]$Arguments){if($Arguments[0] -eq 'ps'){return 'abcdef123456'};return ('t'*40)}
 function Invoke-LifecycleHttp($Client,[string]$Path,[string]$Token,[string]$Body,[string]$Cookie){
