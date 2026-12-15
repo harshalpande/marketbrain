@@ -453,6 +453,7 @@ E140: the synthetic login subpackage is now accepted100% after38 spare checks an
 
 ### G06 — Marketaux and company events
 
+**Approved parallel pilot, 15 December 2026.** Use Marketaux Free for a 7–14 day India news coverage study alongside paper trading. Allow up to 25 requests per day across polling, setup checks, pagination and retries, with up to three articles per request. Start with one interactive request using `ops/windows/TestMarketauxFreeAccess.ps1` on the spare laptop. Schedule routine polling after a durable shared quota counter is in place. Measure first-seen delay, unique Nifty 500 matches and duplicate stories before enabling source-linked Telegram WATCH alerts for earnings and confirmed contract awards.
 - G06.1 `PARTIAL`: connector, ingestion audit and permission-related tables exist; E06.
 - G06.2 `PENDING`: durable company/ISIN mapping, ambiguous-match rejection, first-seen versus publication times, clustering and revisions.
 - G06.3 `PENDING`: enforce actual daily quotas, network timeouts, backoff, scheduling and licensed retention/deletion.
