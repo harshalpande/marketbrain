@@ -19,6 +19,10 @@ $gatewayWork='fixture'
   [IO.File]::WriteAllText($statusPath,(@{instanceId=$previous}|ConvertTo-Json))
   $workerPresent=$false
   if(!(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner')){throw 'Clean baseline rejected'}
+  [IO.File]::SetAttributes($lockPath,'ReadOnly')
+  try{
+   if(!(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner')){throw 'Read-only exclusive probe failed'}
+  }finally{[IO.File]::SetAttributes($lockPath,'Normal')}
   $workerPresent=$true
   if(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'){throw 'Live worker accepted'}
   $workerPresent=$false
@@ -26,8 +30,9 @@ $gatewayWork='fixture'
   $held=[IO.File]::Open($lockPath,'Open','ReadWrite','None')
   try{
    $accepted=$false
-   try{$accepted=Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'}catch [IO.IOException]{}
-   if($accepted){throw 'Held lock accepted'}
+   $observation=@{}
+   $accepted=Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner' $observation
+   if($accepted -or $observation.reason -notmatch '^LOCK_HRESULT_'){throw 'Held lock reason missing'}
   }finally{$held.Dispose()}
   [IO.File]::WriteAllText((Join-Path $dir.FullName 'blocked.json'),'{}')
   if(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'){throw 'Blocked instance accepted'}
@@ -39,7 +44,7 @@ $gatewayWork='fixture'
 function Enable-ScheduledTask {}
 function Start-ScheduledTask {$script:starts++;$fakeClock.Elapsed.TotalSeconds=0}
 function Stop-SupervisedGateway {$scenario -ne 'stopfailed'}
-function Test-SupervisedGatewayRetryBaseline {$scenario -ne 'baselinefailed'}
+function Test-SupervisedGatewayRetryBaseline($Work,$Previous,$ActionArguments,$Observation){$Observation.reason=if($scenario -eq 'baselinefailed'){'WORKER_STILL_PRESENT'}else{'BASELINE_VERIFIED'};$scenario -ne 'baselinefailed'}
 function Get-ScheduledTask {@{State='Running'}}
 function Get-ScheduledTaskInfo {@{LastTaskResult=267009}}
 function Save-SupervisedReport {}
@@ -60,8 +65,9 @@ foreach($scenario in 'slow','stale','blocked','unsafe','retry','twice','stopfail
  $report=@{}
  $failure=''
  try{& $waitLoop}catch{$failure=$_.Exception.Message}
- $expected=@{slow='';stale='SUPERVISED_NO_HEARTBEAT_DURING_SIGNING';blocked='SUPERVISED_GATEWAY_BLOCKED';unsafe='SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT';retry='';twice='SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED';stopfailed='SUPERVISED_GATEWAY_RETRY_STOP_FAILED';baselinefailed='SUPERVISED_GATEWAY_RETRY_BASELINE_FAILED'}
+ $expected=@{slow='';stale='SUPERVISED_NO_HEARTBEAT_DURING_SIGNING';blocked='SUPERVISED_GATEWAY_BLOCKED';unsafe='SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT';retry='';twice='SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED';stopfailed='SUPERVISED_GATEWAY_RETRY_STOP_FAILED';baselinefailed='SUPERVISED_RETRY_WORKER_STILL_PRESENT'}
  if($failure -cne $expected[$scenario]){throw "Unexpected $scenario outcome: $failure"}
+ if($scenario -eq 'twice' -and ($report.gatewayTrace -notcontains '1_0_START_REQUEST' -or $report.gatewayTrace -notcontains '2_0_START_REQUEST')){throw 'Lost attempt trace'}
  if($starts -ne $(if($scenario -in 'retry','twice'){2}else{1})){throw 'Unexpected start count'}
  if($scenario -ne 'baselinefailed' -and $fakeClock.Elapsed.TotalSeconds -ne $(if($scenario -in 'slow','blocked','retry'){75}else{120})){throw 'Unexpected startup wait'}
 }

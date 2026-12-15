@@ -32,7 +32,7 @@ $report=[ordered]@{version=1;runId=$id;status='REVIEW_REQUIRED';stage='PREPARATI
 $taskName='MarketBrain-Gateway-Supervisor-v1';$gatewayStarted=$false;$headers=$null;$loginStarted=$false
 function Save-SupervisedReport {
  $report.elapsedSeconds=$timer.Elapsed.TotalSeconds
- [IO.File]::WriteAllText(($path+'.tmp'),($report|ConvertTo-Json -Depth 6))
+ [IO.File]::WriteAllText(($path+'.tmp'),($report|ConvertTo-Json -Depth 6 -Compress))
  [IO.File]::Move(($path+'.tmp'),$path,$true)
 }
 function Read-LocalSecret([string]$Prompt) { $s=Read-Host $Prompt -AsSecureString;try{[Net.NetworkCredential]::new('',$s).Password}finally{$s.Dispose()} }
@@ -106,6 +106,8 @@ try {
  $sawFresh=$false
  $gatewayStarted=$true
  for($attempt=1;$attempt -le 2;$attempt++){
+ Add-SupervisedGatewayTrace $report $attempt 0 'START_REQUEST'
+ $nextInspection=0
  $null=Enable-ScheduledTask -TaskName $taskName
  Start-ScheduledTask -TaskName $taskName
  $wait=[Diagnostics.Stopwatch]::StartNew();$ready=$false
@@ -119,6 +121,13 @@ try {
   $report.gatewayStartup.samples=@($report.gatewayStartup.samples|Select-Object -Last 19)+@(@{seconds=[math]::Round($wait.Elapsed.TotalSeconds,2);newInstance=($v.instanceId -ne $previous);phase=$phase;sequence=[long]$v.sequence;taskState=$taskState;taskResult=$taskResult})
   Save-SupervisedReport
   $decision=Get-SupervisedGatewayStartupDecision $v $previous $taskState
+  if($decision -ceq 'PREVIOUS' -and $wait.Elapsed.TotalSeconds -ge $nextInspection){
+   $inspection=@{}
+   $observed=Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments $inspection
+   $detail=($observed,$inspection.stage,$inspection.pid,$inspection.cpuMs|Where-Object {$null -ne $_}) -join '_'
+   Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds $detail
+   $nextInspection=$wait.Elapsed.TotalSeconds+15
+  }
   if($decision -ne 'PREVIOUS'){$sawFresh=$true}
   if($decision -ceq 'BLOCKED'){throw 'SUPERVISED_GATEWAY_BLOCKED'}
   if($decision -ceq 'READY'){$ready=$true;break}
@@ -127,15 +136,20 @@ try {
  if($ready){break}
   if($sawFresh){throw 'SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT'}
   $reason=Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments
+  Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds $reason
   if($reason -cne 'SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED' -or $attempt -ne 1){throw $reason}
   $report.applicationState='GATEWAY_FIRST_HOST_NO_HEARTBEAT';Save-SupervisedReport
   if(!(Stop-SupervisedGateway)){throw 'SUPERVISED_GATEWAY_RETRY_STOP_FAILED'}
+  Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds 'STOP_VERIFIED'
   $baselineOK=$false
+  $observation=@{}
   for($i=0;$i -lt 5 -and !$baselineOK;$i++){
-   try{$baselineOK=Test-SupervisedGatewayRetryBaseline $gatewayWork $previous $task.Actions[0].Arguments}catch{$baselineOK=$false}
+   $baselineOK=Test-SupervisedGatewayRetryBaseline $gatewayWork $previous $task.Actions[0].Arguments $observation
+   Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds $observation.reason
+   Save-SupervisedReport
    if(!$baselineOK){Start-Sleep -Seconds 1}
   }
-  if(!$baselineOK){throw 'SUPERVISED_GATEWAY_RETRY_BASELINE_FAILED'}
+  if(!$baselineOK){throw ('SUPERVISED_RETRY_'+$observation.reason)}
   Write-Host 'No fresh gateway heartbeat. The first worker is now stopped. Retrying once.'
   $report.applicationState='GATEWAY_SECOND_START_AFTER_VERIFIED_STOP';Save-SupervisedReport
  }

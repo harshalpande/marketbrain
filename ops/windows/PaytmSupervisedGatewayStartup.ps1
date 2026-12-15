@@ -7,12 +7,21 @@ function Get-SupervisedGatewayStartupDecision($Status,[string]$Previous,[string]
  return 'STARTING'
 }
 
-function Get-SupervisedPreHeartbeatFailure([string]$ActionArguments) {
+function Get-SupervisedPreHeartbeatFailure([string]$ActionArguments,[hashtable]$Inspection) {
  try{
   $processes=@(Get-CimInstance Win32_Process -Filter "SessionId=0 AND (Name='powershell.exe' OR Name='ssh-add.exe' OR Name='ssh.exe' OR Name='curl.exe')" -Property Name,ProcessId,ParentProcessId,CommandLine -OperationTimeoutSec 3 -ErrorAction Stop)
   $workers=@($processes|Where-Object {$_.Name -ieq 'powershell.exe' -and $_.CommandLine -and $_.CommandLine.TrimEnd().EndsWith($ActionArguments,[StringComparison]::Ordinal)})
   if($workers.Count -eq 0){return 'SUPERVISED_NO_HEARTBEAT_NO_HOST_OBSERVED'}
   if($workers.Count -eq 1){
+   if($null -ne $Inspection){
+    try{
+     $process=Get-Process -Id $workers[0].ProcessId -ErrorAction Stop
+     $names=@($process.Modules|ForEach-Object ModuleName)
+     $Inspection.stage=if($names -contains 'transport.dll'){'TRANSPORT_MODULE_LOADED'}elseif($names -contains 'native.dll'){'NATIVE_MODULE_LOADED'}else{'HELPER_MODULES_UNOBSERVED'}
+     $Inspection.pid=[int]$process.Id
+     $Inspection.cpuMs=[long]$process.TotalProcessorTime.TotalMilliseconds
+    }catch{$Inspection.stage='MODULE_QUERY_UNAVAILABLE'}
+   }
    $children=@($processes|Where-Object ParentProcessId -EQ $workers[0].ProcessId)
    foreach($pair in 'ssh-add.exe=SIGNING','ssh.exe=SSH','curl.exe=PROXY_CHECK'){
     $name,$stage=$pair.Split('=')
@@ -24,16 +33,37 @@ function Get-SupervisedPreHeartbeatFailure([string]$ActionArguments) {
  return 'SUPERVISED_NO_HEARTBEAT_HOST_UNKNOWN'
 }
 
-function Test-SupervisedGatewayRetryBaseline([string]$Work,[string]$Previous,[string]$ActionArguments){
- if(!$ActionArguments -or (Test-Path -LiteralPath (Join-Path $Work 'blocked.json')) -or
-    (Test-Path -LiteralPath (Join-Path $Work 'startup-failure.json'))){return $false}
- $status=Get-Content -LiteralPath (Join-Path $Work 'status.json') -Raw|ConvertFrom-Json
- if($status.instanceId -cne $Previous){return $false}
- $hosts=@(Get-CimInstance Win32_Process -Filter "SessionId=0 AND Name='powershell.exe'" -Property CommandLine -OperationTimeoutSec 3 -ErrorAction Stop)
- foreach($hostProcess in $hosts){
-  if(!$hostProcess.CommandLine -or $hostProcess.CommandLine.TrimEnd().EndsWith($ActionArguments,[StringComparison]::Ordinal)){return $false}
+function Test-SupervisedGatewayRetryBaseline([string]$Work,[string]$Previous,[string]$ActionArguments,[hashtable]$Observation=@{}){
+ $step='ACTION'
+ try{
+  if(!$ActionArguments){$Observation.reason='ACTION_MISSING';return $false}
+  foreach($file in 'blocked','startup-failure'){
+   $step=$file.Replace('-','_').ToUpperInvariant()
+   if(Test-Path -LiteralPath (Join-Path $Work "$file.json") -ErrorAction Stop){$Observation.reason=$step+'_LATCH';return $false}
+  }
+  $step='STATUS'
+  $status=Get-Content -LiteralPath (Join-Path $Work 'status.json') -Raw -ErrorAction Stop|ConvertFrom-Json -ErrorAction Stop
+  if($status.instanceId -cne $Previous){$Observation.reason='INSTANCE_CHANGED';return $false}
+  $step='PROCESS_QUERY'
+  $hosts=@(Get-CimInstance Win32_Process -Filter "SessionId=0 AND Name='powershell.exe'" -Property CommandLine -OperationTimeoutSec 3 -ErrorAction Stop)
+  foreach($hostProcess in $hosts){
+   if(!$hostProcess.CommandLine){$Observation.reason='PROCESS_IDENTITY_UNREADABLE';return $false}
+   if($hostProcess.CommandLine.TrimEnd().EndsWith($ActionArguments,[StringComparison]::Ordinal)){$Observation.reason='WORKER_STILL_PRESENT';return $false}
+  }
+  $step='LOCK'
+  # A read-only exclusive open also conflicts with the worker's exclusive lease.
+  $lock=[IO.File]::Open((Join-Path $Work 'instance.lock'),'Open','Read','None')
+  $lock.Dispose()
+  $Observation.reason='BASELINE_VERIFIED'
+  return $true
+ }catch{
+  $cause=$_.Exception.GetBaseException()
+  $Observation.reason=$step+'_HRESULT_'+$cause.HResult.ToString('X8')
+  return $false
  }
- $lock=[IO.File]::Open((Join-Path $Work 'instance.lock'),'Open','ReadWrite','None')
- $lock.Dispose()
- return $true
+}
+
+function Add-SupervisedGatewayTrace($Report,[int]$Attempt,[int]$Seconds,[string]$Reason){
+ $entry="${Attempt}_${Seconds}_${Reason}"
+ $Report.gatewayTrace=@($Report.gatewayTrace|Where-Object {$_}|Select-Object -Last 39)+@($entry)
 }

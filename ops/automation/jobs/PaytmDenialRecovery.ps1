@@ -676,6 +676,7 @@ if($v.$name -isnot [bool]){throw 'REPORT_FIELD_REJECTED'};$safe[$name]=$v.$name
 }
 $safe.cleanup=@($v.cleanup|ForEach-Object {if($_ -cnotmatch '^[A-Z_]{1,80}$'){throw 'REPORT_FIELD_REJECTED'};$_})
 $safe.elapsedSeconds=[double]$v.elapsedSeconds
+if($v.gatewayTrace){$safe.gatewayTrace=@($v.gatewayTrace|Select-Object -Last 40|Where-Object {$_ -is [string] -and $_ -cmatch '^\d_\d{1,4}_[A-Z0-9_]{1,125}$'})}
 if($v.PSObject.Properties['gatewayStartup']){
 $g=$v.gatewayStartup
 if($g.ready -isnot [bool] -or @($g.samples).Count -gt 20){throw 'REPORT_GATEWAY_REJECTED'}
