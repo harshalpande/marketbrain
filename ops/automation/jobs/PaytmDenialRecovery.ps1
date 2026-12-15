@@ -646,7 +646,10 @@ $item=Get-Item -LiteralPath $news
 if($item.Length -gt 4096 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'INVALID'}
 $n=Get-Content -Raw -LiteralPath $news|ConvertFrom-Json
 if($n.status -cnotmatch '^(COLLECTED|BUDGET_REACHED|PILOT_ENDED|RECENT_POLL|PROVIDER_PAUSED|MARKETAUX_[A-Z0-9_]{1,32})$' -or $n.day -cnotmatch '^\d{4}-\d{2}-\d{2}$'){throw 'INVALID'}
-$result.newsCoverage=@{status=$n.status;day=$n.day;observed=[long]$n.observed;requestsLast24h=[int]$n.requestsLast24h;unique=[int]$n.today.unique;duplicates=[int]$n.today.duplicates;failures=[int]$n.today.failures;timed=[int]$n.today.timedUnique;delaySecondsTotal=[long]$n.today.totalDelaySeconds;maxDelaySeconds=[long]$n.today.maxDelaySeconds}
+$d=$n.today
+$v=@{status=$n.status;day=$n.day;observed=[long]$n.observed;requestsLast24h=[int]$n.requestsLast24h;timed=[int]$d.timedUnique;delaySecondsTotal=[long]$d.totalDelaySeconds}
+foreach($k in 'unique','duplicates','failures','maxDelaySeconds','watch_QUEUED','watch_FILTERED','watch_GROUPED','watch_UNAVAILABLE'){$v[$k]=[long]$d.$k}
+$result.newsCoverage=$v
 }catch{$result.newsCoverage=@{status='REPORT_UNAVAILABLE'}}
 }
 $files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment|ledger)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)

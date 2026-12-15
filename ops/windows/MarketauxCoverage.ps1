@@ -41,7 +41,7 @@ function Request-MarketauxArticles([Security.SecureString]$Secret){
   return $payload.data
  }finally{if($response){$response.Dispose()};$client.Dispose()}
 }
-function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[scriptblock]$Clock={ [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }){
+function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[scriptblock]$NewsWatch,[scriptblock]$Clock={ [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }){
  $null=[IO.Directory]::CreateDirectory($Root)
  $lock=[IO.File]::Open((Join-Path $Root 'coverage.lock'),'OpenOrCreate','ReadWrite','None')
  try{
@@ -82,6 +82,13 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
      if($null -ne $published -and $published -le $seen){
       $delay=$seen-$published;$d.timedUnique++;$d.totalDelaySeconds+=$delay
       $d.maxDelaySeconds=[Math]::Max([long]$d.maxDelaySeconds,[long]$delay)
+     }
+     if($NewsWatch -and !$AccessCheck){
+      try{
+       $decision=& $NewsWatch $item $url $published $seen
+       if($decision -notin 'FILTERED','GROUPED','QUEUED'){throw 'WATCH_DECISION_INVALID'}
+      }catch{$decision='UNAVAILABLE'}
+      $field="watch_$decision";$d[$field]=1+[int]$d[$field]
      }
     }
     $d.results+=$count;$status='COLLECTED'
