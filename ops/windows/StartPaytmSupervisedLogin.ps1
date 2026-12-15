@@ -3,6 +3,7 @@
 [CmdletBinding()]param(
  [switch]$TestQuotes,
  [switch]$GatewayOnly,
+ [switch]$RecoverReviewedAgentTimeout,
  [switch]$ReadGatewayFailure,
  [switch]$RequireFreshQuotes,
  [switch]$TestSessionExpiry,
@@ -71,7 +72,8 @@ try {
   $report.status='GATEWAY_FAILURE_EVIDENCE_CAPTURED'
   return
  }
- if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
+ if($RecoverReviewedAgentTimeout -and !$GatewayOnly){throw 'SUPERVISED_GATEWAY_ONLY_REQUIRED'}
+ if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','RecoverReviewedAgentTimeout','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
  if($ExpectedPilotIsin -and (!$BindReviewIdentity -or !$QuoteSymbol)){throw 'SUPERVISED_PILOT_IDENTITY_REQUIRED'}
  if($TestTelegramReplay){if($ResumeTelegramExpiry){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'};$ResumeTelegramExpiry=$true}
  if($ResumeTelegramExpiry -and ($TestTelegramReview -or $TestQuotes -or $TestCallbackReplay -or $TestSessionRestart -or $TestSessionExpiry -or $TestTransportFailure -or $BindReviewIdentity -or $QuoteSymbol)){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'}
@@ -116,6 +118,21 @@ try {
  if($task.Description -cne 'MarketBrain locked supervisor ea8b91471cf048aa97a0f6b939b355c7' -or $task.State -ne 'Disabled'){throw 'SUPERVISED_GATEWAY_MUST_BE_STOPPED_DISABLED'}
  $gatewayRoot='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
  if((Get-Content "$gatewayRoot/control.json" -Raw|ConvertFrom-Json).mode -ne 'LOCKED' -or (Get-Content "$gatewayRoot/transport-control.json" -Raw|ConvertFrom-Json).mode -ne 'ENABLED'){throw 'SUPERVISED_GATEWAY_CONTROL'}
+ if($RecoverReviewedAgentTimeout){
+  . "$PSScriptRoot/PaytmSupervisorInstallation.ps1"
+  . "$PSScriptRoot/PaytmGatewayScheduledProbe.ps1"
+  Assert-PaytmHostTask $task 'ea8b91471cf048aa97a0f6b939b355c7' $false
+  $receiptPath=Join-Path $OutputDirectory 'paytm-scheduled-signing-20261215-125405-2325490e5c904675aadea5dcf87d9442.json'
+  $proof=Read-PaytmHostJson (Assert-PaytmAccountPath $receiptPath) 65536
+  if($proof.runId -cne '2325490e5c904675aadea5dcf87d9442' -or $proof.stage -cne 'COMPLETE' -or
+     $proof.status -cne 'SCHEDULED_SIGNING_PASSED_SUPERVISOR_INSTALLATION_PENDING' -or $proof.failure -or $proof.cleanupFailure -or
+     $proof.taskRemoved -ne $true -or $proof.taskStarted -ne $true -or $proof.lastTaskResult -ne 0 -or $proof.ordersEnabled -ne $false){throw 'SUPERVISED_SIGNING_PROOF_CHANGED'}
+  Assert-PaytmScheduledWorker $proof.worker $proof.runId
+  if(@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()|Where-Object Port -EQ 18889).Count){throw 'SUPERVISED_GATEWAY_LISTENER_PRESENT'}
+  Move-SupervisedReviewedAgentMarkers $gatewayWork
+  Add-SupervisedGatewayTrace $report 0 0 'REVIEWED_AGENT_TIMEOUT_ARCHIVED'
+  Save-SupervisedReport
+ }
  if(Test-Path "$gatewayWork/blocked.json"){
   $null=Copy-SupervisedFailureEvidence $gatewayWork $report
   throw 'SUPERVISED_GATEWAY_EXISTING_FAILURE'

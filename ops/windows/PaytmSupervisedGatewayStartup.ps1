@@ -73,6 +73,35 @@ function Add-SupervisedGatewayTrace($Report,[int]$Attempt,[int]$Seconds,[string]
  $Report.gatewayTrace=@($Report.gatewayTrace|Where-Object {$_}|Select-Object -Last 39)+@($entry)
 }
 
+function Move-SupervisedReviewedAgentMarkers([string]$Work){
+ $instance='c04ec8b977c04dcbbfc83ac53395db02'
+ $installation='ea8b91471cf048aa97a0f6b939b355c7'
+ $lease=[IO.File]::Open((Assert-PaytmAccountPath (Join-Path $Work 'instance.lock')),'Open','Read','None')
+ try{
+  $moves=[ordered]@{}
+  foreach($name in 'status','startup-failure','blocked'){
+   $path=Assert-PaytmAccountPath (Join-Path $Work "$name.json")
+   $source=$path
+   if($name -ne 'status'){
+    $archive=Assert-PaytmAccountPath (Join-Path $Work "$name.$instance.archived.json")
+    if([IO.File]::Exists($archive)){
+     if([IO.File]::Exists($path)){throw 'SUPERVISED_AGENT_ARCHIVE_CONFLICT'}
+     $source=$archive
+    }else{$moves[$path]=$archive}
+   }
+   if(![IO.File]::Exists($source)){throw 'SUPERVISED_AGENT_EVIDENCE_MISSING'}
+   $v=Read-PaytmHostJson $source
+   if($v.instanceId -cne $instance -or $v.failure -cne 'HOST_AGENT_UNAVAILABLE'){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
+   if($name -ne 'blocked' -and ($v.installationId -cne $installation -or $v.ordersEnabled -ne $false -or
+      $v.agentProbe.operation -cne 'LIST_IDENTITIES' -or $v.agentProbe.classification -cne 'TIMEOUT' -or
+      $v.agentProbe.elapsedMilliseconds -ne 12581)){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
+   if($name -eq 'status' -and $v.phase -cne 'BLOCKED'){throw 'SUPERVISED_AGENT_INCIDENT_CHANGED'}
+  }
+  # Same-directory renames preserve the originals. Move the blocking marker last.
+  foreach($path in $moves.Keys){[IO.File]::Move($path,$moves[$path])}
+ }finally{$lease.Dispose()}
+}
+
 function Copy-SupervisedFailureEvidence([string]$Work,$Report){
  $complete=$true
  foreach($name in 'startup-failure','blocked','status'){
