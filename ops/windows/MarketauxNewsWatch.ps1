@@ -35,7 +35,12 @@ function Get-NewsWatchCandidate($Item,[Uri]$Url,$Published,[long]$Seen,[scriptbl
  $Audit.providerSymbol=$ticker
  $headline=[string]$Item.title
  if(!$headline -or $headline.Length -gt 400 -or $headline -match '[?;\r\n]|\b(may|might|could|expected|expects|preview|likely|rumou?r|denies|denied|not|fake|subsidiary|arm|cancels?|cancelled|cancellation|dispute|court|regulatory|penalty|tax demand|termination|forecast|estimates?|withdraws?|lowest bidder)\b'){$Audit.reason='HEADLINE_UNCERTAIN';return}
- $event=if($headline -match '\b(wins|secures|bags|receives)\b.{0,60}\b(contract|order)\b'){'CONTRACT_AWARD'}
+ # Require a commercial award as the direct object. An unrelated award, invitation
+ # or regulatory order can contain the same keywords later in the headline.
+ $amount='(?:(?:(?:INR|Rs\.?|\u20b9)\s*)?[\d,]+(?:\.\d+)?[ -]*(?:crore|crores|cr|lakh|million|billion)\s+)?'
+ $object='(?:(?:construction|supply|engineering|procurement|infrastructure|railway|solar|power|EPC|defence|defense|IT|services)\s+){0,3}(?:contract|purchase order|work order|supply order)'
+ $commercialAward='\b(?:wins|secures|bags|receives)\s+(?:(?:a|an|the)\s+)?(?:(?:new|major|fresh)\s+)?'+$amount+$object+'\b'
+ $event=if($headline -match $commercialAward -and $headline -notmatch '\b(?:invite[ds]?|invitation|bid|proposal|offer|notice|claim|lawsuit|assessment|shortlist(?:ed)?|nomination)\b'){'CONTRACT_AWARD'}
   elseif($headline -match '\b(reports|posts|announces)\b.{0,65}\b(profit|loss|earnings|financial results)\b'){'EARNINGS'}
   else{$Audit.reason='EVENT_UNSUPPORTED';return}
  $Audit.event=$event
@@ -45,7 +50,7 @@ function Get-NewsWatchCandidate($Item,[Uri]$Url,$Published,[long]$Seen,[scriptbl
  $Audit.isin=$member.isin
  $company=($member.name -replace '(?i)\s+(limited|ltd\.?)$','').Trim()
  # Require the matched issuer as the grammatical subject of the event.
- $verb=if($event -eq 'CONTRACT_AWARD'){'wins|secures|bags|receives'}else{'reports|posts|announces'}
+ $verb=if($event -eq 'CONTRACT_AWARD'){$commercialAward}else{'reports|posts|announces'}
  $names=@([regex]::Escape($member.name),[regex]::Escape($company))
  if($ticker.Length -ge 3){$names+=[regex]::Escape($ticker)}
  if($headline -notmatch ('^\s*(?:'+($names -join '|')+')\s+(?:'+$verb+')\b')){$Audit.reason='SUBJECT_MISMATCH';return}

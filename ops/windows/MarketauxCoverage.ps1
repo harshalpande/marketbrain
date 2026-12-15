@@ -74,7 +74,7 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
       $d.invalid++
       if($NewsWatch -and !$AccessCheck){
        if(!$s.invalidItems){$s.invalidItems=@{}}
-       $s.invalidItems["$now-$index"]=@{firstSeen=$seen;articleId=([string]$item.uuid -as [guid]);ruleVersion=1;decision='SKIP';reason='INVALID_URL'}
+       $s.invalidItems["$now-$index"]=@{firstSeen=$seen;articleId=([string]$item.uuid -as [guid]);ruleVersion=2;decision='SKIP';reason='INVALID_URL'}
        $d.INVALID_URL=1+[int]$d.INVALID_URL
       }
       continue
@@ -99,7 +99,7 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
       $d.maxDelaySeconds=[Math]::Max([long]$d.maxDelaySeconds,[long]$delay)
      }
      if($NewsWatch -and !$AccessCheck){
-      $audit=@{ruleVersion=1;articleId=if($hasId){$uuid.ToString()}else{$key};source=if(!$url.UserInfo -and $url.AbsoluteUri.Length -le 1500){$url.AbsoluteUri}else{$null}}
+      $audit=@{ruleVersion=2;articleId=if($hasId){$uuid.ToString()}else{$key};source=if(!$url.UserInfo -and $url.AbsoluteUri.Length -le 1500){$url.AbsoluteUri}else{$null}}
       try{
        $decision=& $NewsWatch $item $url $published $seen $audit
        if($decision -notin 'FILTERED','GROUPED','QUEUED'){throw 'WATCH_DECISION_INVALID'}

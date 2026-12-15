@@ -20,6 +20,13 @@ Write-Host 'NEWS_WATCH_CLASSIFICATION_VERIFIED'
 $labelled=@(
  @{headline='RELIANCE wins construction contract';watch=$true},
  @{headline='Reliance Industries posts quarterly loss';watch=$true},
+ @{headline='RELIANCE secures INR 500 crore contract';watch=$true},
+ @{headline='RELIANCE receives purchase order';watch=$true},
+ @{headline='RELIANCE receives tax assessment order';watch=$false},
+ @{headline='RELIANCE receives invitation to bid for contract';watch=$false},
+ @{headline='RELIANCE wins safety award for contract work';watch=$false},
+ @{headline='RELIANCE receives contract proposal';watch=$false},
+ @{headline='RELIANCE receives dividend as another issuer wins construction contract';watch=$false},
  @{headline='RELIANCE may win construction contract';watch=$false},
  @{headline='RELIANCE receives court order';watch=$false},
  @{headline='RELIANCE denies winning contract';watch=$false},
@@ -62,7 +69,7 @@ try{
  if($report.today.ISSUER_EVENT_MATCH -ne 1 -or $report.today.HEADLINE_UNCERTAIN -ne 1 -or $report.today.INVALID_URL -ne 1 -or $report.delivery.json -ne 1){throw 'POLL_OUTCOMES_FAILED'}
  $state=Get-MarketauxState $root $now
  $row=@($state.articles.Values|Where-Object {$_.audit.decision -eq 'WATCH'})[0]
- if($row.audit.comparison.changePct -ne 25 -or !$row.audit.deliveryId -or $row.firstSeen -ne $now -or $state.invalidItems.Count -ne 1){throw 'AUDIT_FIELDS_FAILED'}
+ if($row.audit.ruleVersion -ne 2 -or $row.audit.comparison.changePct -ne 25 -or !$row.audit.deliveryId -or $row.firstSeen -ne $now -or $state.invalidItems.Count -ne 1){throw 'AUDIT_FIELDS_FAILED'}
  $claim=Join-Path $inbox $row.audit.deliveryId
  [IO.File]::Move("$claim.json","$claim.sent")
  $pollTime+=901
