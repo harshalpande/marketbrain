@@ -43,74 +43,82 @@ public final class PaperLedgerStore {
 
     /** Indexed projections, not lifetime replay. IDs remain permanently in append-only tables. */
     public Receipt execute(long portfolioId, Command command) throws SQLException {
-        require(portfolioId > 0, "Portfolio required"); Objects.requireNonNull(command);
-        String payload=encode(command); require(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=16384,"Command too large");
         try(Connection c=connections.open()) {
             c.setAutoCommit(false); c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
             try {
                 configure(c);
-                // Same lock order for every command; legacy balance and ledger projection commit together.
-                long legacyCash=legacyCash(c,portfolioId);
-                Balance b=balance(c,portfolioId); require(legacyCash==b.cash,"Legacy cash diverged; manual review required");
-                require(b.policy==null || b.policy.equals(encode(policy)),"Policy mismatch");
-                verifyHead(c,portfolioId,b);
-                try(var s=statement(c,"SELECT payload,receipt FROM paper_ledger_command WHERE portfolio_id=? AND command_id=?",portfolioId,command.id);var r=s.executeQuery()) {
-                    if(r.next()) {require(payload.equals(r.getString(1)),"Command ID payload conflict");Receipt receipt=decode(r.getString(2),Receipt.class);c.commit();return receipt;}
-                }
-                require(command.expectedRevision==b.revision,"Stale account revision");
-                require(b.lastAt==null || !command.at.isBefore(b.lastAt),"Clock rollback");
-                long cash=b.cash,reserved=b.reserved; String status;
-                if(command.kind==Kind.APPROVE) {
-                    Approval a=command.approval; validate(a,command.quote,command.permit,command.at,policy);
-                    require(command.at.isBefore(a.expiresAt()),"Approval expired");
-                    try(var s=statement(c,"SELECT symbol FROM instrument WHERE id=? AND active=TRUE",command.instrumentId);var r=s.executeQuery()) {
-                        require(r.next() && r.getString(1).equals(a.symbol()),"Instrument identity mismatch");
-                    }
-                    Position p=position(c,portfolioId,command.instrumentId);
-                    long budget=reserve(new Order(a,command.at,Status.OPEN,0,0));
-                    if(a.side()==Side.BUY) {reserved=Math.addExact(reserved,budget);require(reserved<=cash,"Insufficient cash");}
-                    if(a.side()==Side.SELL) {require(a.quantity()<=p.quantity-p.reserved,"Insufficient owned shares");writePosition(c,portfolioId,command.instrumentId,p.quantity,Math.addExact(p.reserved,a.quantity()));}
-                    update(c,"INSERT INTO paper_ledger_decision VALUES (?,?,?,?)",portfolioId,a.approvalId(),a.orderId(),encode(a));
-                    if(a.side()==Side.HOLD) status="HOLD_NO_ORDER";
-                    else {Order order=new Order(a,command.at,Status.OPEN,0,0);writeOrder(c,portfolioId,command.instrumentId,order,true);status="OPEN";}
-                } else {
-                    StoredOrder stored=order(c,portfolioId,command.kind==Kind.FILL?command.fill.orderId():command.orderId);
-                    Order old=stored.order; Approval a=old.approval(); require(old.active(),"Order terminal");
-                    require(!command.at.isBefore(old.approvedAt()),"Command predates approval");
-                    Position p=position(c,portfolioId,stored.instrumentId); Order next;
-                    if(command.kind==Kind.FILL) {
-                        Fill f=command.fill;validate(a,command.quote,command.permit,command.at,policy);price(a,f.pricePaise(),policy);
-                        require(command.at.isBefore(a.expiresAt()),"Order expired");
-                        require(!command.quote.observedAt().isBefore(old.approvedAt()) && !command.permit.assessedAt().isBefore(old.approvedAt()),"Fill evidence predates approval");
-                        require(f.quantity()<=old.remaining(),"Overfill");
-                        require(a.side()==Side.BUY? f.pricePaise()>=command.quote.pricePaise():f.pricePaise()<=command.quote.pricePaise(),"Optimistic fill");
-                        long fees=Math.addExact(old.feesPaidPaise(),f.feePaise());require(fees<=a.feeBudgetPaise(),"Fee budget exceeded");
-                        long notional=Math.multiplyExact(f.quantity(),f.pricePaise());
-                        long quantity=p.quantity,shareReserve=p.reserved;
-                        if(a.side()==Side.BUY) {cash=Math.subtractExact(cash,Math.addExact(notional,f.feePaise()));quantity=Math.addExact(quantity,f.quantity());}
-                        else {require(f.feePaise()<=notional,"Fees exceed proceeds");cash=Math.addExact(cash,Math.subtractExact(notional,f.feePaise()));quantity=Math.subtractExact(quantity,f.quantity());shareReserve=Math.subtractExact(shareReserve,f.quantity());}
-                        long filled=Math.addExact(old.filledQuantity(),f.quantity());
-                        next=new Order(a,old.approvedAt(),filled==a.quantity()?Status.FILLED:Status.PARTIAL,filled,fees);
-                        update(c,"INSERT INTO paper_ledger_fill VALUES (?,?,?,?)",portfolioId,f.fillId(),f.orderId(),encode(f));
-                        writePosition(c,portfolioId,stored.instrumentId,quantity,shareReserve);
-                    } else {
-                        if(command.kind==Kind.EXPIRE) require(!command.at.isBefore(a.expiresAt()),"Expiry not due");
-                        next=new Order(a,old.approvedAt(),command.kind==Kind.EXPIRE?Status.EXPIRED:Status.CANCELLED,old.filledQuantity(),old.feesPaidPaise());
-                        if(a.side()==Side.SELL) writePosition(c,portfolioId,stored.instrumentId,p.quantity,Math.subtractExact(p.reserved,old.remaining()));
-                    }
-                    reserved=Math.addExact(Math.subtractExact(reserved,reserve(old)),reserve(next));
-                    writeOrder(c,portfolioId,stored.instrumentId,next,false);status=next.status().name();
-                }
-                require(cash>=0 && reserved>=0 && reserved<=cash,"Cash invariant");
-                long revision=Math.addExact(b.revision,1);
-                String tail=hash(b.tail+"\n"+revision+"\n"+payload+"\n"+cash+"\n"+reserved+"\n"+status);
-                Receipt receipt=new Receipt(revision,cash,reserved,status,tail);
-                update(c,"INSERT INTO paper_ledger_command VALUES (?,?,?,?,?,?,?)",portfolioId,command.id,revision,payload,encode(receipt),b.tail,tail);
-                require(update(c,"UPDATE paper_ledger_account SET cash=?,reserved=?,revision=?,last_at=?,policy=?,tail=? WHERE portfolio_id=? AND revision=?",cash,reserved,revision,Timestamp.from(command.at),encode(policy),tail,portfolioId,b.revision)==1,"Revision changed");
-                require(update(c,"UPDATE paper_portfolio SET current_cash=?,updated_at=? WHERE id=? AND current_cash=?",BigDecimal.valueOf(cash,2),Timestamp.from(command.at),portfolioId,BigDecimal.valueOf(legacyCash,2))==1,"Legacy balance changed");
-                beforeCommit.run(c);c.commit();return receipt;
-            } catch(Exception e) {try{c.rollback();}catch(SQLException rollback){e.addSuppressed(rollback);}if(e instanceof SQLException sql)throw sql;if(e instanceof RuntimeException runtime)throw runtime;throw new SQLException(e);}
+                Receipt receipt=executeInTransaction(c,portfolioId,command);
+                c.commit();
+                return receipt;
+            } catch(Exception e) {try{c.rollback();}catch(SQLException rollback){e.addSuppressed(rollback);}throw e;}
         }
+    }
+
+    Receipt executeInTransaction(Connection c,long portfolioId,Command command) throws SQLException {
+        require(!c.getAutoCommit() && portfolioId>0,"Portfolio transaction required");
+        String payload=encode(command);
+        require(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=16384,"Command too large");
+        // Same lock order for every command; legacy balance and ledger projection commit together.
+        long legacyCash=legacyCash(c,portfolioId);
+        Balance b=balance(c,portfolioId); require(legacyCash==b.cash,"Legacy cash diverged; manual review required");
+        require(b.policy==null || b.policy.equals(encode(policy)),"Policy mismatch");
+        verifyHead(c,portfolioId,b);
+        try(var s=statement(c,"SELECT payload,receipt FROM paper_ledger_command WHERE portfolio_id=? AND command_id=?",portfolioId,command.id);var r=s.executeQuery()) {
+            if(r.next()) {require(payload.equals(r.getString(1)),"Command ID payload conflict");Receipt receipt=decode(r.getString(2),Receipt.class);return receipt;}
+        }
+        require(command.expectedRevision==b.revision,"Stale account revision");
+        require(b.lastAt==null || !command.at.isBefore(b.lastAt),"Clock rollback");
+        long cash=b.cash,reserved=b.reserved; String status;
+        if(command.kind==Kind.APPROVE) {
+            Approval a=command.approval; validate(a,command.quote,command.permit,command.at,policy);
+            require(command.at.isBefore(a.expiresAt()),"Approval expired");
+            try(var s=statement(c,"SELECT symbol FROM instrument WHERE id=? AND active=TRUE",command.instrumentId);var r=s.executeQuery()) {
+                require(r.next() && r.getString(1).equals(a.symbol()),"Instrument identity mismatch");
+            }
+            Position p=position(c,portfolioId,command.instrumentId);
+            long budget=reserve(new Order(a,command.at,Status.OPEN,0,0));
+            if(a.side()==Side.BUY) {reserved=Math.addExact(reserved,budget);require(reserved<=cash,"Insufficient cash");}
+            if(a.side()==Side.SELL) {require(a.quantity()<=p.quantity-p.reserved,"Insufficient owned shares");writePosition(c,portfolioId,command.instrumentId,p.quantity,Math.addExact(p.reserved,a.quantity()));}
+            update(c,"INSERT INTO paper_ledger_decision VALUES (?,?,?,?)",portfolioId,a.approvalId(),a.orderId(),encode(a));
+            if(a.side()==Side.HOLD) status="HOLD_NO_ORDER";
+            else {Order order=new Order(a,command.at,Status.OPEN,0,0);writeOrder(c,portfolioId,command.instrumentId,order,true);status="OPEN";}
+        } else {
+            StoredOrder stored=order(c,portfolioId,command.kind==Kind.FILL?command.fill.orderId():command.orderId);
+            Order old=stored.order; Approval a=old.approval(); require(old.active(),"Order terminal");
+            require(!command.at.isBefore(old.approvedAt()),"Command predates approval");
+            Position p=position(c,portfolioId,stored.instrumentId); Order next;
+            if(command.kind==Kind.FILL) {
+                Fill f=command.fill;validate(a,command.quote,command.permit,command.at,policy);price(a,f.pricePaise(),policy);
+                require(command.at.isBefore(a.expiresAt()),"Order expired");
+                require(!command.quote.observedAt().isBefore(old.approvedAt()) && !command.permit.assessedAt().isBefore(old.approvedAt()),"Fill evidence predates approval");
+                require(f.quantity()<=old.remaining(),"Overfill");
+                require(a.side()==Side.BUY? f.pricePaise()>=command.quote.pricePaise():f.pricePaise()<=command.quote.pricePaise(),"Optimistic fill");
+                long fees=Math.addExact(old.feesPaidPaise(),f.feePaise());require(fees<=a.feeBudgetPaise(),"Fee budget exceeded");
+                long notional=Math.multiplyExact(f.quantity(),f.pricePaise());
+                long quantity=p.quantity,shareReserve=p.reserved;
+                if(a.side()==Side.BUY) {cash=Math.subtractExact(cash,Math.addExact(notional,f.feePaise()));quantity=Math.addExact(quantity,f.quantity());}
+                else {require(f.feePaise()<=notional,"Fees exceed proceeds");cash=Math.addExact(cash,Math.subtractExact(notional,f.feePaise()));quantity=Math.subtractExact(quantity,f.quantity());shareReserve=Math.subtractExact(shareReserve,f.quantity());}
+                long filled=Math.addExact(old.filledQuantity(),f.quantity());
+                next=new Order(a,old.approvedAt(),filled==a.quantity()?Status.FILLED:Status.PARTIAL,filled,fees);
+                update(c,"INSERT INTO paper_ledger_fill VALUES (?,?,?,?)",portfolioId,f.fillId(),f.orderId(),encode(f));
+                writePosition(c,portfolioId,stored.instrumentId,quantity,shareReserve);
+            } else {
+                if(command.kind==Kind.EXPIRE) require(!command.at.isBefore(a.expiresAt()),"Expiry not due");
+                next=new Order(a,old.approvedAt(),command.kind==Kind.EXPIRE?Status.EXPIRED:Status.CANCELLED,old.filledQuantity(),old.feesPaidPaise());
+                if(a.side()==Side.SELL) writePosition(c,portfolioId,stored.instrumentId,p.quantity,Math.subtractExact(p.reserved,old.remaining()));
+            }
+            reserved=Math.addExact(Math.subtractExact(reserved,reserve(old)),reserve(next));
+            writeOrder(c,portfolioId,stored.instrumentId,next,false);status=next.status().name();
+        }
+        require(cash>=0 && reserved>=0 && reserved<=cash,"Cash invariant");
+        long revision=Math.addExact(b.revision,1);
+        String tail=hash(b.tail+"\n"+revision+"\n"+payload+"\n"+cash+"\n"+reserved+"\n"+status);
+        Receipt receipt=new Receipt(revision,cash,reserved,status,tail);
+        update(c,"INSERT INTO paper_ledger_command VALUES (?,?,?,?,?,?,?)",portfolioId,command.id,revision,payload,encode(receipt),b.tail,tail);
+        require(update(c,"UPDATE paper_ledger_account SET cash=?,reserved=?,revision=?,last_at=?,policy=?,tail=? WHERE portfolio_id=? AND revision=?",cash,reserved,revision,Timestamp.from(command.at),encode(policy),tail,portfolioId,b.revision)==1,"Revision changed");
+        require(update(c,"UPDATE paper_portfolio SET current_cash=?,updated_at=? WHERE id=? AND current_cash=?",BigDecimal.valueOf(cash,2),Timestamp.from(command.at),portfolioId,BigDecimal.valueOf(legacyCash,2))==1,"Legacy balance changed");
+        beforeCommit.run(c);
+        return receipt;
     }
 
     static void validate(Approval a, Quote q, RiskPermit r, Instant at, Policy policy) {
@@ -172,7 +180,7 @@ public final class PaperLedgerStore {
     static String hash(String value) {try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(Exception e){throw new IllegalStateException(e);}}
     static PreparedStatement statement(Connection c,String sql,Object...args)throws SQLException {PreparedStatement s=c.prepareStatement(sql);s.setQueryTimeout(10);for(int i=0;i<args.length;i++)s.setObject(i+1,args[i]);return s;}
     static int update(Connection c,String sql,Object...args)throws SQLException {try(var s=statement(c,sql,args)){return s.executeUpdate();}}
-    private static void configure(Connection c)throws SQLException {try(var s=c.createStatement()){s.execute("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='10s'; SET LOCAL idle_in_transaction_session_timeout='15s'; SET LOCAL synchronous_commit=on");}}
+    static void configure(Connection c)throws SQLException {try(var s=c.createStatement()){s.execute("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='10s'; SET LOCAL idle_in_transaction_session_timeout='15s'; SET LOCAL synchronous_commit=on");}}
     private static void token(String value) {require(value!=null && value.matches("[A-Za-z0-9_.:-]{1,100}"),"Invalid identifier");}
     private static void require(boolean value,String reason){if(!value)throw new IllegalArgumentException(reason);}
 }

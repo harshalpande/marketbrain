@@ -67,7 +67,7 @@ return $r
 }
 
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
-$files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-scheduled-signing-[0-9]{8}-[0-9]{6}-[a-f0-9]{32}|(?:gateway-heartbeat|paytm-supervised-(login|deployment))-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
+$files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-scheduled-signing-[0-9]{8}-[0-9]{6}-[a-f0-9]{32}|(?:gateway-heartbeat|paytm-supervised-(login|deployment|ledger))-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
 if($files.Count -ne 1 -or $files[0].Name.StartsWith('paytm-supervised-')){return $null}
 $file=$files[0]
 if($file.Length -gt 2097152 -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'DELIVERY_REPORT_FILE_REJECTED'}
@@ -639,7 +639,7 @@ $delivery.runtimeChecks=$checks
 $result=[ordered]@{version=1;test='SUPERVISED_LOGIN_REPORT_COLLECTION';passed=$false;ordersEnabled=$false;failure=$null}
 try{
 if($Mode -ne 'Observe'){throw 'REPORT_OBSERVE_ONLY'}
-$files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
+$files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment|ledger)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
 if($files.Count -ne 1){throw 'SUPERVISED_REPORT_NOT_CREATED_YET'}
 $file=$files[0]
 for($index=0;$index -lt 2;$index++){
