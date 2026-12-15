@@ -454,3 +454,5 @@ If a stopped worker qualifies for retry, the trace records the result of each ba
 Run `StartPaytmSupervisedLogin.ps1 -GatewayOnly` in elevated PowerShell 7 on the spare laptop to isolate gateway startup at any time. A fresh transport-ready heartbeat followed by verified shutdown produces `GATEWAY_HEARTBEAT_VERIFIED`. This mode skips the application token, browser login and quote collection.
 
 The initial deadline is 120 seconds. A running task with recent increases in CPU time on the same worker can receive another minute, up to 300 seconds per attempt. Readiness still requires a fresh heartbeat. The trace includes process priority and working set where available.
+
+When a worker reports BLOCKED, the supervised report captures the saved failure details. Use StartPaytmSupervisedLogin.ps1 -ReadGatewayFailure from elevated PowerShell to collect an existing incident without starting a task. GATEWAY_FAILURE_EVIDENCE_CAPTURED confirms that the cause record was collected. Recovery is a separate step.

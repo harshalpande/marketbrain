@@ -3,6 +3,7 @@
 [CmdletBinding()]param(
  [switch]$TestQuotes,
  [switch]$GatewayOnly,
+ [switch]$ReadGatewayFailure,
  [switch]$RequireFreshQuotes,
  [switch]$TestSessionExpiry,
  [switch]$TestSessionRestart,
@@ -26,6 +27,9 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/PaytmAuthenticatedRestart.ps1"
 . "$PSScriptRoot/PaytmTransportFailure.ps1"
 . "$PSScriptRoot/PaytmSupervisedGatewayStartup.ps1"
+. "$PSScriptRoot/PaytmGatewayAccount.ps1"
+. "$PSScriptRoot/PaytmSupervisorHost.ps1"
+. "$PSScriptRoot/PaytmGatewayFailureEvidence.ps1"
 $id=[guid]::NewGuid().ToString('N');$timer=[Diagnostics.Stopwatch]::StartNew()
 $null=New-Item -ItemType Directory -Force -Path $OutputDirectory
 $path=Join-Path $OutputDirectory "paytm-supervised-login-$id.json"
@@ -57,6 +61,16 @@ function Invoke-LocalSupervised([string]$Command,$Body=$null) {
 }
 try {
  Save-SupervisedReport
+ $gatewayWork='C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1'
+ if($ReadGatewayFailure){
+  if(@($PSBoundParameters.Keys|Where-Object {$_ -notin 'ReadGatewayFailure','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
+  $report.stage='GATEWAY_FAILURE_EVIDENCE'
+  Write-Host '[20%] Reading the saved gateway failure, block marker and status.'
+  if(!(Copy-SupervisedFailureEvidence $gatewayWork $report)){throw 'SUPERVISED_FAILURE_EVIDENCE_INCOMPLETE'}
+  $report.gatewayTrace|Where-Object {$_ -like '0_0_STARTUP_FAILURE_*'}|ForEach-Object {Write-Host $_.Substring(4)}
+  $report.status='GATEWAY_FAILURE_EVIDENCE_CAPTURED'
+  return
+ }
  if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
  if($ExpectedPilotIsin -and (!$BindReviewIdentity -or !$QuoteSymbol)){throw 'SUPERVISED_PILOT_IDENTITY_REQUIRED'}
  if($TestTelegramReplay){if($ResumeTelegramExpiry){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'};$ResumeTelegramExpiry=$true}
@@ -102,8 +116,10 @@ try {
  if($task.Description -cne 'MarketBrain locked supervisor ea8b91471cf048aa97a0f6b939b355c7' -or $task.State -ne 'Disabled'){throw 'SUPERVISED_GATEWAY_MUST_BE_STOPPED_DISABLED'}
  $gatewayRoot='C:\ProgramData\MarketBrainPaytmGateway\supervisor-v1'
  if((Get-Content "$gatewayRoot/control.json" -Raw|ConvertFrom-Json).mode -ne 'LOCKED' -or (Get-Content "$gatewayRoot/transport-control.json" -Raw|ConvertFrom-Json).mode -ne 'ENABLED'){throw 'SUPERVISED_GATEWAY_CONTROL'}
- $gatewayWork='C:\ProgramData\MarketBrainPaytmGateway\supervisor-work-v1'
- if(Test-Path "$gatewayWork/blocked.json"){throw 'SUPERVISED_GATEWAY_EXISTING_FAILURE'}
+ if(Test-Path "$gatewayWork/blocked.json"){
+  $null=Copy-SupervisedFailureEvidence $gatewayWork $report
+  throw 'SUPERVISED_GATEWAY_EXISTING_FAILURE'
+ }
  $previous=(Get-Content "$gatewayWork/status.json" -Raw|ConvertFrom-Json).instanceId
  if($previous -cnotmatch '^[a-f0-9]{32}$'){throw 'SUPERVISED_GATEWAY_BASELINE_INVALID'}
  $startupLimit=120
@@ -146,7 +162,10 @@ try {
    $nextInspection=$wait.Elapsed.TotalSeconds+15
   }
   if($decision -ne 'PREVIOUS'){$sawFresh=$true}
-  if($decision -ceq 'BLOCKED'){throw 'SUPERVISED_GATEWAY_BLOCKED'}
+  if($decision -ceq 'BLOCKED'){
+   $null=Copy-SupervisedFailureEvidence $gatewayWork $report
+   throw 'SUPERVISED_GATEWAY_BLOCKED'
+  }
   if($decision -ceq 'READY'){$ready=$true;break}
   if($decision -ceq 'PREVIOUS' -and $taskState -eq 'Running' -and $wait.Elapsed.TotalSeconds -ge $deadline -and
      $wait.Elapsed.TotalSeconds-$lastAdvance -le 60 -and $deadline -lt 300){

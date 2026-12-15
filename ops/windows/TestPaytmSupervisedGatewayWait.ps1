@@ -15,6 +15,19 @@ $gatewayWork='fixture'
  $statusPath=Join-Path $dir.FullName 'status.json'
  function Get-CimInstance {if($workerPresent){@{CommandLine='powershell fixture-runner'}}}
  try{
+  . "$PSScriptRoot/PaytmGatewayAccount.ps1"
+  . "$PSScriptRoot/PaytmSupervisorHost.ps1"
+  . "$PSScriptRoot/PaytmGatewayFailureEvidence.ps1"
+  $startupFile=Join-Path $dir.FullName 'startup-failure.json'
+  $blockedFile=Join-Path $dir.FullName 'blocked.json'
+  [IO.File]::WriteAllText($startupFile,'{"stage":"OBSERVATION_LOOP","failure":"HOST_SIGNING_FAILED","agentProbe":{"classification":"TIMEOUT"},"private":"DO_NOT_COPY"}')
+  [IO.File]::WriteAllText($blockedFile,'{"failure":"HOST_SIGNING_FAILED"}')
+  [IO.File]::WriteAllText($statusPath,'{"phase":"BLOCKED"}')
+  $capture=@{}
+  if(!(Copy-SupervisedFailureEvidence $dir.FullName $capture) -or $capture.gatewayTrace -notcontains '0_0_STARTUP_FAILURE_AGENT_RESULT_TIMEOUT' -or ($capture.gatewayTrace -join ',').Contains('DO_NOT_COPY')){throw 'Saved cause capture failed'}
+  [IO.File]::Delete($startupFile)
+  if(Copy-SupervisedFailureEvidence $dir.FullName $capture){throw 'Missing causal record accepted'}
+  [IO.File]::Delete($blockedFile)
   [IO.File]::WriteAllText($lockPath,'')
   [IO.File]::WriteAllText($statusPath,(@{instanceId=$previous}|ConvertTo-Json))
   $workerPresent=$false
@@ -37,11 +50,12 @@ $gatewayWork='fixture'
   [IO.File]::WriteAllText((Join-Path $dir.FullName 'blocked.json'),'{}')
   if(Test-SupervisedGatewayRetryBaseline $dir.FullName $previous 'fixture-runner'){throw 'Blocked instance accepted'}
  }finally{
-  foreach($name in 'instance.lock','status.json','blocked.json'){[IO.File]::Delete((Join-Path $dir.FullName $name))}
+  foreach($name in 'instance.lock','status.json','blocked.json','startup-failure.json'){[IO.File]::Delete((Join-Path $dir.FullName $name))}
   [IO.Directory]::Delete($dir.FullName)
  }
 }
 function Enable-ScheduledTask {}
+function Copy-SupervisedFailureEvidence {return $true}
 function Start-ScheduledTask {$script:starts++;$fakeClock.Elapsed.TotalSeconds=0}
 function Stop-SupervisedGateway {$scenario -ne 'stopfailed'}
 function Test-SupervisedGatewayRetryBaseline($Work,$Previous,$ActionArguments,$Observation){$Observation.reason=if($scenario -eq 'baselinefailed'){'WORKER_STILL_PRESENT'}else{'BASELINE_VERIFIED'};$scenario -ne 'baselinefailed'}

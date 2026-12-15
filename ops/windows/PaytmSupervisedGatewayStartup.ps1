@@ -72,3 +72,31 @@ function Add-SupervisedGatewayTrace($Report,[int]$Attempt,[int]$Seconds,[string]
  $entry="${Attempt}_${Seconds}_${Reason}"
  $Report.gatewayTrace=@($Report.gatewayTrace|Where-Object {$_}|Select-Object -Last 39)+@($entry)
 }
+
+function Copy-SupervisedFailureEvidence([string]$Work,$Report){
+ $complete=$true
+ foreach($name in 'startup-failure','blocked','status'){
+  $file=Get-PaytmWorkerEvidenceFile (Join-Path $Work "$name.json")
+  $prefix=$name.Replace('-','_').ToUpperInvariant()
+  if(!$file.readSucceeded){
+   $reason=if($file.errorType){$file.errorType.ToUpperInvariant()}else{'MISSING'}
+   Add-SupervisedGatewayTrace $Report 0 0 ("${prefix}_"+$reason)
+   $complete=$false
+   continue
+  }
+  $v=$file.value
+  if($name -eq 'startup-failure' -and (!$v.failure -or $v.failure -eq 'UNRECOGNIZED_VALUE_REDACTED')){$complete=$false}
+  $fields=[ordered]@{INSTANCE='instanceId';STAGE='stage';PHASE='phase';FAILURE='failure';LINE='details.line';
+   TYPE='details.type';OP='details.nativeOperation';HRESULT='details.hresult';NATIVE='details.nativeErrorCode';
+   AGENT_OP='agentProbe.operation';AGENT_RESULT='agentProbe.classification';AGENT_MS='agentProbe.elapsedMilliseconds';
+   AGENT_EXIT='agentProbe.exitCode';SSH='lastSshObservation.reason';TLS='lastTlsFailure.nativeErrorCategory'}
+  foreach($key in $fields.Keys){
+   $field=$v
+   foreach($part in $fields[$key].Split('.')){$field=Get-PaytmEvidenceProperty $field $part}
+   if($null -eq $field){continue}
+   $value=([string]$field).ToUpperInvariant().Replace('-','NEG').Replace('.','_')
+   if($value -cmatch '^[A-Z0-9_]{1,95}$'){Add-SupervisedGatewayTrace $Report 0 0 ("${prefix}_${key}_"+$value)}
+  }
+ }
+ return $complete
+}
