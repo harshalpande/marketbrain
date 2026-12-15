@@ -49,26 +49,37 @@ function Get-ScheduledTask {@{State='Running'}}
 function Get-ScheduledTaskInfo {@{LastTaskResult=267009}}
 function Save-SupervisedReport {}
 function Start-Sleep {$fakeClock.Elapsed.TotalSeconds+=5}
+function Get-Process {
+ $cpu=switch($scenario){
+  'cold' {$fakeClock.Elapsed.TotalSeconds}
+  'cap' {$fakeClock.Elapsed.TotalSeconds}
+  'stalled' {[Math]::Min(95,$fakeClock.Elapsed.TotalSeconds)}
+  default {0}
+ }
+ [pscustomobject]@{Id=55;Modules=@();TotalProcessorTime=[timespan]::FromMilliseconds($cpu)}
+}
 function Get-CimInstance {
  if($scenario -in 'retry','twice','stopfailed','baselinefailed'){return [pscustomobject]@{Name='powershell.exe';CommandLine='powershell fixture-runner';ProcessId=55}}
  @([pscustomobject]@{Name='powershell.exe';CommandLine='powershell fixture-runner';ProcessId=55},
    [pscustomobject]@{Name='ssh-add.exe';ParentProcessId=55})
 }
 function Get-Content {
- $fresh=($scenario -in 'slow','blocked','unsafe' -or ($scenario -eq 'retry' -and $starts -eq 2)) -and $fakeClock.Elapsed.TotalSeconds -ge 75
+ $fresh=(($scenario -in 'slow','blocked','unsafe' -or ($scenario -eq 'retry' -and $starts -eq 2)) -and $fakeClock.Elapsed.TotalSeconds -ge 75) -or ($scenario -eq 'cold' -and $fakeClock.Elapsed.TotalSeconds -ge 150)
  @{instanceId=if($fresh){'b'*32}else{$previous};sequence=389;phase=if($fresh -and $scenario -eq 'blocked'){'BLOCKED'}else{'TRANSPORT_READY'};
    brokerReady=$false;ordersEnabled=($scenario -eq 'unsafe')}|ConvertTo-Json
 }
-foreach($scenario in 'slow','stale','blocked','unsafe','retry','twice','stopfailed','baselinefailed'){
+foreach($scenario in 'slow','stale','blocked','unsafe','retry','twice','stopfailed','baselinefailed','cold','stalled','cap'){
  $script:starts=0
  $fakeClock=@{Elapsed=@{TotalSeconds=0}}
  $report=@{}
  $failure=''
  try{& $waitLoop}catch{$failure=$_.Exception.Message}
  $expected=@{slow='';stale='SUPERVISED_NO_HEARTBEAT_DURING_SIGNING';blocked='SUPERVISED_GATEWAY_BLOCKED';unsafe='SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT';retry='';twice='SUPERVISED_NO_HEARTBEAT_HOST_OBSERVED';stopfailed='SUPERVISED_GATEWAY_RETRY_STOP_FAILED';baselinefailed='SUPERVISED_RETRY_WORKER_STILL_PRESENT'}
+ $expected.cold='';$expected.stalled=$expected.stale;$expected.cap=$expected.stale
  if($failure -cne $expected[$scenario]){throw "Unexpected $scenario outcome: $failure"}
  if($scenario -eq 'twice' -and ($report.gatewayTrace -notcontains '1_0_START_REQUEST' -or $report.gatewayTrace -notcontains '2_0_START_REQUEST')){throw 'Lost attempt trace'}
  if($starts -ne $(if($scenario -in 'retry','twice'){2}else{1})){throw 'Unexpected start count'}
- if($scenario -ne 'baselinefailed' -and $fakeClock.Elapsed.TotalSeconds -ne $(if($scenario -in 'slow','blocked','retry'){75}else{120})){throw 'Unexpected startup wait'}
+ $seconds=switch($scenario){cold{150} stalled{180} cap{300} default{if($scenario -in 'slow','blocked','retry'){75}else{120}}}
+ if($scenario -ne 'baselinefailed' -and $fakeClock.Elapsed.TotalSeconds -ne $seconds){throw "Unexpected startup wait in $scenario"}
 }
 Write-Host 'PASS: delayed readiness, stale heartbeat, blocked instance and unsafe ready state.'

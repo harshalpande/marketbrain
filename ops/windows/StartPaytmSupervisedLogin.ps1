@@ -2,6 +2,7 @@
 #Requires -RunAsAdministrator
 [CmdletBinding()]param(
  [switch]$TestQuotes,
+ [switch]$GatewayOnly,
  [switch]$RequireFreshQuotes,
  [switch]$TestSessionExpiry,
  [switch]$TestSessionRestart,
@@ -56,6 +57,7 @@ function Invoke-LocalSupervised([string]$Command,$Body=$null) {
 }
 try {
  Save-SupervisedReport
+ if($GatewayOnly -and @($PSBoundParameters.Keys|Where-Object {$_ -notin 'GatewayOnly','OutputDirectory'}).Count){throw 'SUPERVISED_GATEWAY_ONLY_ARGUMENT_CONFLICT'}
  if($ExpectedPilotIsin -and (!$BindReviewIdentity -or !$QuoteSymbol)){throw 'SUPERVISED_PILOT_IDENTITY_REQUIRED'}
  if($TestTelegramReplay){if($ResumeTelegramExpiry){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'};$ResumeTelegramExpiry=$true}
  if($ResumeTelegramExpiry -and ($TestTelegramReview -or $TestQuotes -or $TestCallbackReplay -or $TestSessionRestart -or $TestSessionExpiry -or $TestTransportFailure -or $BindReviewIdentity -or $QuoteSymbol)){throw 'SUPERVISED_EXPIRY_MODE_CONFLICT'}
@@ -78,6 +80,7 @@ try {
   Write-Host "Provider mapping: $QuoteSymbol -> NSE:$QuoteSecurityId`:EQUITY. Local Nifty universe match remains pending."
   Save-SupervisedReport
  }
+ if(!$GatewayOnly){
  Write-Host '[10%] Supervised PAPER login. App credentials stay on this laptop; no order operations.'
  $report.stage='APPLICATION';Save-SupervisedReport
  $headers=@{'X-MarketBrain-Paper-Read-Token'=(Read-LocalSecret 'Existing private paper read token');'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
@@ -90,6 +93,7 @@ try {
   if($report.universeMatch.status -ne 'LOCAL_SNAPSHOT_SYMBOL_ISIN_MATCHED' -or $report.universeMatch.snapshotMatched -ne $true -or $report.universeMatch.symbol -cne $QuoteSymbol -or $report.universeMatch.ordersEnabled -ne $false){throw 'SUPERVISED_LOCAL_UNIVERSE_NOT_MATCHED'}
   if($ExpectedPilotIsin -and $report.universeMatch.isin -cne $ExpectedPilotIsin){throw 'SUPERVISED_PILOT_ISIN_CHANGED'}
   Write-Host "Local snapshot match: $QuoteSymbol; snapshot dated $($report.universeMatch.observedOn). Current membership and provider ISIN are not asserted."
+ }
  }
  $report.stage='GATEWAY';Save-SupervisedReport
  $collector=Get-ScheduledTask -TaskName 'MarketBrain-Health-Collector-v1' -ErrorAction SilentlyContinue
@@ -108,6 +112,10 @@ try {
  for($attempt=1;$attempt -le 2;$attempt++){
  Add-SupervisedGatewayTrace $report $attempt 0 'START_REQUEST'
  $nextInspection=0
+ $deadline=$startupLimit
+ $lastCpu=$null
+ $lastPid=0
+ $lastAdvance=-1000
  $null=Enable-ScheduledTask -TaskName $taskName
  Start-ScheduledTask -TaskName $taskName
  $wait=[Diagnostics.Stopwatch]::StartNew();$ready=$false
@@ -124,15 +132,30 @@ try {
   if($decision -ceq 'PREVIOUS' -and $wait.Elapsed.TotalSeconds -ge $nextInspection){
    $inspection=@{}
    $observed=Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments $inspection
+   if($inspection.pid -and $null -ne $inspection.cpuMs){
+    if($lastPid -eq $inspection.pid -and $inspection.cpuMs -gt $lastCpu){$lastAdvance=$wait.Elapsed.TotalSeconds}
+    if($lastPid -ne $inspection.pid){$lastAdvance=-1000}
+    $lastCpu=$inspection.cpuMs
+    $lastPid=$inspection.pid
+   }
    $detail=($observed,$inspection.stage,$inspection.pid,$inspection.cpuMs|Where-Object {$null -ne $_}) -join '_'
    Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds $detail
+   if($inspection.priority){
+    Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds ("PRIORITY_{0}_WORKING_SET_MIB_{1}" -f $inspection.priority,$inspection.workingSetMiB)
+   }
    $nextInspection=$wait.Elapsed.TotalSeconds+15
   }
   if($decision -ne 'PREVIOUS'){$sawFresh=$true}
   if($decision -ceq 'BLOCKED'){throw 'SUPERVISED_GATEWAY_BLOCKED'}
   if($decision -ceq 'READY'){$ready=$true;break}
-  Write-Progress -Activity 'Supervised Paytm login' -PercentComplete 20 -Status "Starting gateway: $([int]$wait.Elapsed.TotalSeconds)/$startupLimit seconds"
- }while($wait.Elapsed.TotalSeconds -lt $startupLimit)
+  if($decision -ceq 'PREVIOUS' -and $taskState -eq 'Running' -and $wait.Elapsed.TotalSeconds -ge $deadline -and
+     $wait.Elapsed.TotalSeconds-$lastAdvance -le 60 -and $deadline -lt 300){
+   $deadline=[Math]::Min(300,$deadline+60)
+   Add-SupervisedGatewayTrace $report $attempt $wait.Elapsed.TotalSeconds 'COLD_START_EXTENSION'
+   Write-Host "[20%] The gateway worker is using CPU. Keeping this instance until the next check (limit $deadline seconds)."
+  }
+  Write-Progress -Activity 'Supervised Paytm login' -PercentComplete 20 -Status "Starting gateway: $([int]$wait.Elapsed.TotalSeconds)/$deadline seconds"
+ }while($wait.Elapsed.TotalSeconds -lt $deadline)
  if($ready){break}
   if($sawFresh){throw 'SUPERVISED_FRESH_GATEWAY_TRANSPORT_TIMEOUT'}
   $reason=Get-SupervisedPreHeartbeatFailure $task.Actions[0].Arguments
@@ -154,6 +177,9 @@ try {
   $report.applicationState='GATEWAY_SECOND_START_AFTER_VERIFIED_STOP';Save-SupervisedReport
  }
  $report.gatewayStartup.ready=$true;Save-SupervisedReport
+ if($GatewayOnly){
+  $report.status='GATEWAY_HEARTBEAT_VERIFIED'
+ }else{
  Write-Host '[35%] Enter app credentials locally, then read VPS time over pinned SSH.'
  $apiKey=Read-LocalSecret 'Paytm developer app API key'
  $apiSecret=Read-LocalSecret 'Paytm developer app API secret'
@@ -261,10 +287,11 @@ try {
   if(-not $result.passed){throw $result.failure}
   $report.sessionRestart=$result;Save-SupervisedReport
  }
+ }
 }catch{
  $report.status='REVIEW_REQUIRED'
  # Do not retain HTTP bodies, exception dumps, API keys or callback URLs in shareable evidence.
- $report.failure=if($_.Exception.Message -cmatch '^(SUPERVISED|CLOCK_LOGIN)_[A-Z_]+$'){$_.Exception.Message}else{'SUPERVISED_STEP_FAILED'}
+ $report.failure=if($_.Exception.Message -cmatch '^(SUPERVISED|CLOCK_LOGIN)_[A-Z0-9_]{1,85}$'){$_.Exception.Message}else{'SUPERVISED_STEP_FAILED'}
 }finally{
  if($loginStarted){try{$locked=Invoke-LocalSupervised 'lock';if($locked.status -ne 'LOCKED'){throw 'lock'};$report.cleanup+='APPLICATION_LOCKED'}catch{$report.cleanup+='APPLICATION_LOCK_FAILED'}}
  if($gatewayStarted){try{

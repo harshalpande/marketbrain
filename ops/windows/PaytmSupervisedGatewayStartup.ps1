@@ -20,6 +20,11 @@ function Get-SupervisedPreHeartbeatFailure([string]$ActionArguments,[hashtable]$
      $Inspection.stage=if($names -contains 'transport.dll'){'TRANSPORT_MODULE_LOADED'}elseif($names -contains 'native.dll'){'NATIVE_MODULE_LOADED'}else{'HELPER_MODULES_UNOBSERVED'}
      $Inspection.pid=[int]$process.Id
      $Inspection.cpuMs=[long]$process.TotalProcessorTime.TotalMilliseconds
+     $priority=[string]$process.PriorityClass
+     if($priority -in 'Idle','BelowNormal','Normal','AboveNormal','High','RealTime'){
+      $Inspection.priority=$priority.ToUpperInvariant()
+     }
+     $Inspection.workingSetMiB=[int]($process.WorkingSet64/1MB)
     }catch{$Inspection.stage='MODULE_QUERY_UNAVAILABLE'}
    }
    $children=@($processes|Where-Object ParentProcessId -EQ $workers[0].ProcessId)
