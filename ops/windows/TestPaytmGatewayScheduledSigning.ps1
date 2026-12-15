@@ -103,6 +103,23 @@ try {
  $report.failure=if($_.Exception.Message -cmatch '^(SCHEDULE|ACCOUNT|KEY|HOST)_[A-Z_]+$'){$_.Exception.Message}else{'SCHEDULE_PROBE_FAILED'}
  $base=$_.Exception.GetBaseException()
  $report.failureDetails=[pscustomobject]@{type=$base.GetType().Name;hresult=$base.HResult;line=$_.InvocationInfo.ScriptLineNumber}
+ if($report.stage -ceq 'REGISTER_DISABLED_TEMPORARY_TASK' -and $report.schedulerPasswordSupplied -and !$registered){
+  $registrationError=$_
+  . (Join-Path $PSScriptRoot 'PaytmTimeAccountProbe.ps1')
+  $diag=Get-TimeAccountNativeFailure $registrationError
+  $report.registrationDiagnostics=$diag
+  $codes=@($diag.win32Codes)
+  foreach($match in [regex]::Matches($registrationError.FullyQualifiedErrorId,'(?i)\b0x8007([0-9a-f]{4})\b')){
+   $codes+=[Convert]::ToInt32($match.Groups[1].Value,16)
+  }
+  $codes=@($codes|Sort-Object -Unique)
+  $providerCodes=@($diag.numericDiagnostics|Where-Object {$_.source -like 'messageHResult.*'}|ForEach-Object {([long]$_.value).ToString('X8')})
+  $providerCodes+=@([regex]::Matches($registrationError.FullyQualifiedErrorId,'(?i)\b0x([89a-f][0-9a-f]{7})\b')|ForEach-Object {$_.Groups[1].Value.ToUpperInvariant()})
+  if($codes.Count){$report.failure='SCHEDULE_REGISTRATION_WIN32_'+($codes -join '_')}
+  elseif($providerCodes.Count){$report.failure='SCHEDULE_REGISTRATION_HRESULT_'+($providerCodes|Select-Object -First 1)}
+  elseif($registrationError.Exception.GetType().Name -ceq 'CimException'){$report.failure='SCHEDULE_REGISTRATION_CIM_CODE_UNAVAILABLE'}
+  Write-Host ("Task registration result: "+$report.failure)
+ }
 }finally{
  if($mayBeRegistered){
   try{

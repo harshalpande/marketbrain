@@ -80,7 +80,7 @@ function New-ScheduledTask {param($Action,$Principal,$Settings,$Description)
 }
 function Register-ScheduledTask {param($TaskName,$TaskPath,$InputObject,$User,$Password,$ErrorAction)
  $global:fixture.passwordSupplied=($Password -ceq 'FixturePassword-NoRealCredential');$global:fixture.registers++
- if($global:fixture.case -ceq 'registrationFailure'){throw 'SCHEDULE_REGISTRATION_FAILED'}
+ if($global:fixture.case -ceq 'registrationFailure'){throw 'Fixture registration failure 0x8007052e'}
  $InputObject.TaskName=$TaskName;$InputObject.TaskPath=$TaskPath;$global:fixture.task=$InputObject
  if($global:fixture.case -ceq 'definitionDrift'){$global:fixture.task.Actions[0].Arguments='unreviewed'}
  if($global:fixture.case -ceq 'registrationAfterCreate'){throw 'SCHEDULE_REGISTRATION_FAILED'}
@@ -123,7 +123,7 @@ function Invoke-PaytmCustodyNative($Tool,[string[]]$Arguments,$Seconds){
  [pscustomobject]@{ExitCode=if($global:fixture.case -ceq 'signFailure'){2}else{0};StoppedByRunner=$false;Stdout='';Stderr=''}
 }
 '@
-foreach($name in @('PaytmGatewayScheduledProbe.ps1','TestPaytmGatewayScheduledSigning.ps1','PaytmGatewayKeyCustody.ps1','PaytmGatewayAccount.ps1','PaytmGatewayAccountRepair.ps1')){
+foreach($name in @('PaytmGatewayScheduledProbe.ps1','TestPaytmGatewayScheduledSigning.ps1','PaytmGatewayKeyCustody.ps1','PaytmGatewayAccount.ps1','PaytmGatewayAccountRepair.ps1','PaytmTimeAccountProbe.ps1')){
  $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $name));if($name -ceq 'PaytmGatewayScheduledProbe.ps1'){$source+="`n"+$mock}
  [IO.File]::WriteAllText((Join-Path $scripts $name),$source)
 }
@@ -173,7 +173,7 @@ foreach($case in $cases){
   Check ($null -ne $global:fixture.task -and -not $global:fixture.task.Settings.Enabled -and $r.taskDisabled) 'failed task retained disabled'
  }
  if($case -ceq 'definitionDrift'){Check ($r.cleanupFailure -ceq 'SCHEDULE_CLEANUP_REVIEW_REQUIRED' -and $global:fixture.disables -eq 0 -and $global:fixture.starts -eq 0 -and -not $r.taskDefinition.argumentsMatch) 'do not operate changed task; capture mismatch'}
- if($case -ceq 'registrationFailure'){Check ($null -eq $global:fixture.task -and $global:fixture.disables -eq 0) 'no cleanup of absent task'}
+ if($case -ceq 'registrationFailure'){Check ($null -eq $global:fixture.task -and $global:fixture.disables -eq 0) 'no cleanup of absent task';Check ($r.failure -ceq 'SCHEDULE_REGISTRATION_WIN32_1326') 'native registration code retained'}
  if($case -ceq 'existingTask'){Check ($r.existingProbes.Count -eq 1 -and $r.existingProbes[0].definitionFailure -ceq 'SCHEDULE_UNRECOGNIZED_PROBE_NAME') 'ordinary guard now preserves existing probe evidence'}
  if($inspect){Check ($r.status -ceq 'SCHEDULED_PROBE_INVENTORY_CAPTURED' -and $null -eq $global:fixture.password -and $global:fixture.registers -eq 0 -and $global:fixture.starts -eq 0 -and $global:fixture.disables -eq 0 -and $global:fixture.removes -eq 0 -and $global:fixture.nativeCalls.Count -eq 0) 'inspection never changes task or asks password'}
  if($case -ceq 'inspectEmpty'){Check ($r.existingProbes.Count -eq 0 -and ($console -join '') -notmatch 'Temporary task removed') 'empty inventory does not claim cleanup'}
