@@ -5,6 +5,16 @@ $ErrorActionPreference='Stop'
 $result=[ordered]@{version=1;test='SUPERVISED_LOGIN_REPORT_COLLECTION';passed=$false;ordersEnabled=$false;failure=$null}
 try{
  if($Mode -ne 'Observe'){throw 'REPORT_OBSERVE_ONLY'}
+ $news=Join-Path $env:LOCALAPPDATA 'MarketBrainMarketaux/latest.json'
+ if([IO.File]::Exists($news)){
+  try{
+   $item=Get-Item -LiteralPath $news
+   if($item.Length -gt 4096 -or $item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'INVALID'}
+   $n=Get-Content -Raw -LiteralPath $news|ConvertFrom-Json
+   if($n.status -cnotmatch '^(COLLECTED|BUDGET_REACHED|PILOT_ENDED|RECENT_POLL|PROVIDER_PAUSED|MARKETAUX_[A-Z0-9_]{1,32})$' -or $n.day -cnotmatch '^\d{4}-\d{2}-\d{2}$'){throw 'INVALID'}
+   $result.newsCoverage=@{status=$n.status;day=$n.day;observed=[long]$n.observed;requestsLast24h=[int]$n.requestsLast24h;unique=[int]$n.today.unique;duplicates=[int]$n.today.duplicates;failures=[int]$n.today.failures;timed=[int]$n.today.timedUnique;delaySecondsTotal=[long]$n.today.totalDelaySeconds;maxDelaySeconds=[long]$n.today.maxDelaySeconds}
+  }catch{$result.newsCoverage=@{status='REPORT_UNAVAILABLE'}}
+ }
  $files=@(Get-ChildItem -LiteralPath 'C:\MarketBrainData\Review' -Filter 'paytm-supervised-*.json' -File|Where-Object {$_.Name -match '^paytm-supervised-(login|deployment|ledger)-[a-f0-9]{32}\.json$'}|Sort-Object LastWriteTimeUtc -Descending|Select-Object -First 1)
  if($files.Count -ne 1){throw 'SUPERVISED_REPORT_NOT_CREATED_YET'}
  $file=$files[0]
@@ -79,29 +89,21 @@ try{
   if(($x.freshCount+$x.staleCount+$x.missingCount) -ne 3 -or [string]$x.securityId -cnotmatch '^[1-9][0-9]{0,7}$'){throw 'REPORT_BATCH_REJECTED'}
   $safe.quoteBatch=@{status=$x.status;passed=$x.passed;strictFreshRequired=$x.strictFreshRequired;sampleCount=3;freshCount=[int]$x.freshCount;staleCount=[int]$x.staleCount;missingCount=[int]$x.missingCount;securityId=[int]$x.securityId;ordersEnabled=$false}
  }
- if($v.PSObject.Properties['transportFailure']){
-  $x=$v.transportFailure
-  if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw 'REPORT_TRANSPORT_REJECTED'}
-  $safe.transportFailure=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
-  foreach($n in @('passed','gatewayStopped','transportRejected','sessionLocked','subsequentQuoteRejected')){if($x.$n -isnot [bool]){throw 'REPORT_TRANSPORT_REJECTED'};$safe.transportFailure[$n]=$x.$n}
- }
  if($v.PSObject.Properties['callbackReplay']){
   $x=$v.callbackReplay
   if($x.requested -isnot [bool] -or $x.verified -isnot [bool] -or $x.exchangeAttempts -ne 1){throw 'REPORT_REPLAY_REJECTED'}
   $safe.callbackReplay=@{requested=$x.requested;verified=$x.verified;exchangeAttempts=1}
  }
- if($v.PSObject.Properties['sessionRestart']){
-  $x=$v.sessionRestart
-  if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw 'REPORT_RESTART_REJECTED'}
-  $safe.sessionRestart=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
-  foreach($n in @('passed','authenticatedBeforeRestart','restartAttempted','sameContainer','startChanged','lockedAfterRestart','quoteRejected')){if($x.$n -isnot [bool]){throw 'REPORT_RESTART_REJECTED'};$safe.sessionRestart[$n]=$x.$n}
- }
- if($v.PSObject.Properties['sessionExpiry']){
-  $x=$v.sessionExpiry
-  if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw 'REPORT_EXPIRY_REJECTED'}
-  $safe.sessionExpiry=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
-  foreach($n in @('passed','quoteLimitRejected','authenticatedBeforeWait','expiryObserved','postExpiryQuoteRejected')){if($x.$n -isnot [bool]){throw 'REPORT_EXPIRY_REJECTED'};$safe.sessionExpiry[$n]=$x.$n}
-  if($safe.sessionExpiry.elapsedSeconds -lt 0 -or $safe.sessionExpiry.elapsedSeconds -gt 1800){throw 'REPORT_EXPIRY_REJECTED'}
+ $flags=@{transportFailure=@('gatewayStopped','transportRejected','sessionLocked','subsequentQuoteRejected');sessionRestart=@('authenticatedBeforeRestart','restartAttempted','sameContainer','startChanged','lockedAfterRestart','quoteRejected');sessionExpiry=@('quoteLimitRejected','authenticatedBeforeWait','expiryObserved','postExpiryQuoteRejected')}
+ foreach($key in $flags.Keys){
+  if(!$v.PSObject.Properties[$key]){continue}
+  $reason=@{transportFailure='REPORT_TRANSPORT_REJECTED';sessionRestart='REPORT_RESTART_REJECTED';sessionExpiry='REPORT_EXPIRY_REJECTED'}[$key]
+  $x=$v.$key
+  if($x.status -cnotmatch '^[A-Z_]{1,100}$' -or ($x.failure -and $x.failure -cnotmatch '^SUPERVISED_[A-Z_]{1,100}$') -or $x.ordersEnabled -ne $false){throw $reason}
+  $row=[ordered]@{status=[string]$x.status;failure=[string]$x.failure;elapsedSeconds=[double]$x.elapsedSeconds;ordersEnabled=$false}
+  foreach($n in @('passed')+$flags[$key]){if($x.$n -isnot [bool]){throw $reason};$row[$n]=$x.$n}
+  if($key -eq 'sessionExpiry' -and ($row.elapsedSeconds -lt 0 -or $row.elapsedSeconds -gt 1800)){throw 'REPORT_EXPIRY_REJECTED'}
+  $safe[$key]=$row
  }
  if($v.PSObject.Properties['universeMatch']){
   $u=$v.universeMatch
