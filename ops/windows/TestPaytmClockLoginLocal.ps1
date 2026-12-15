@@ -17,4 +17,7 @@ $r=Invoke-ClockLoginNative (Get-Process -Id $PID).Path @('-NoProfile','-Command'
 if($r.exitCode -ne 3 -or $r.stdout -cne 'output' -or $r.stderr -cne 'diagnostic'){throw 'native capture failed'};$count++
 $caught=$false;try{Invoke-ClockLoginNative (Get-Process -Id $PID).Path @('-NoProfile','-Command','Start-Sleep 20') 1}catch{$caught=$_.Exception.Message -eq 'CLOCK_LOGIN_TIMEOUT'}
 if(-not $caught){throw 'timeout failed'};$count++
+$r=Invoke-ClockLoginNative (Get-Process -Id $PID).Path @('-NoProfile','-Command','[Console]::WriteLine("MB_CLOCK_V1|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|1794800000000|yes");[Console]::Out.Flush();Start-Sleep -Milliseconds 1200') 15 -TimeReply
+$clock=Assert-ClockLoginReply $r $n $true
+if($clock.epochMilliseconds -ne 1794800000000 -or $r.sinceReply.ElapsedMilliseconds -lt 900){throw 'VPS receipt to SSH exit delay was lost'};$count++
 Write-Host "$count clock login tests passed"

@@ -1,5 +1,5 @@
 # Definitions only. Interactive private-key decryption stays in native OpenSSH.
-function Invoke-ClockLoginNative([string]$Executable,[string[]]$Arguments,[int]$Seconds=180) {
+function Invoke-ClockLoginNative([string]$Executable,[string[]]$Arguments,[int]$Seconds=180,[switch]$TimeReply) {
  $info=[Diagnostics.ProcessStartInfo]::new($Executable)
  $info.UseShellExecute=$false
  $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
@@ -9,9 +9,19 @@ function Invoke-ClockLoginNative([string]$Executable,[string[]]$Arguments,[int]$
  $p=[Diagnostics.Process]::new();$p.StartInfo=$info;$started=$false
  try{
   $started=$p.Start();if(-not $started){throw 'CLOCK_LOGIN_START_FAILED'}
-  $out=$p.StandardOutput.ReadToEndAsync();$err=$p.StandardError.ReadToEndAsync()
-  if(-not $p.WaitForExit($Seconds*1000)){throw 'CLOCK_LOGIN_TIMEOUT'}
-  [pscustomobject]@{exitCode=$p.ExitCode;stdout=$out.GetAwaiter().GetResult();stderr=$err.GetAwaiter().GetResult()}
+  $budget=[Diagnostics.Stopwatch]::StartNew()
+  $err=$p.StandardError.ReadToEndAsync()
+  $prefix='';$sinceReply=$null
+  if($TimeReply){
+   $line=$p.StandardOutput.ReadLineAsync()
+   if(!($line.Wait($Seconds*1000))){throw 'CLOCK_LOGIN_TIMEOUT'}
+   $sinceReply=[Diagnostics.Stopwatch]::StartNew()
+   $prefix=[string]$line.GetAwaiter().GetResult()+[Environment]::NewLine
+  }
+  $out=$p.StandardOutput.ReadToEndAsync()
+  $remaining=[Math]::Max(0L,($Seconds*1000L)-$budget.ElapsedMilliseconds)
+  if(-not $p.WaitForExit([int]$remaining)){throw 'CLOCK_LOGIN_TIMEOUT'}
+  [pscustomobject]@{exitCode=$p.ExitCode;stdout=$prefix+$out.GetAwaiter().GetResult();stderr=$err.GetAwaiter().GetResult();sinceReply=$sinceReply}
  }finally{if($started -and -not $p.HasExited){$p.Kill($true);$null=$p.WaitForExit(5000)};$p.Dispose()}
 }
 function Assert-ClockLoginReply($Result,[string]$Nonce,[bool]$Allowed){

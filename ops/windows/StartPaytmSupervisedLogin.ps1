@@ -228,13 +228,16 @@ try {
  $nonce=[guid]::NewGuid().ToString('N')
  $args=Get-ClockLoginSshArguments $known $ClockKeyPath
  Write-Host 'Enter the CLOCK KEY passphrase if SSH requests it. No Windows time comparison is performed.'
- $reply=Invoke-ClockLoginNative "$env:WINDIR/System32/OpenSSH/ssh.exe" ($args+@("marketbrain-clock $nonce")) 180
+ $reply=Invoke-ClockLoginNative "$env:WINDIR/System32/OpenSSH/ssh.exe" ($args+@("marketbrain-clock $nonce")) 180 -TimeReply
  $clock=Assert-ClockLoginReply $reply $nonce $true
  $report.vpsNtpReported=$clock.ntpSynchronized
  # User accepts VPS accuracy for this supervised prototype. NTP flag is recorded, not a gate.
  $report.stage='LOGIN';Save-SupervisedReport
  $loginStarted=$true
- $start=Invoke-LocalSupervised 'start' @{apiKey=$apiKey;apiSecret=$apiSecret;vpsEpochMilliseconds=$clock.epochMilliseconds;verifyCallbackReplay=[bool]$TestCallbackReplay}
+ $handoffMs=$reply.sinceReply.ElapsedMilliseconds
+ Write-Host "Applying $handoffMs ms of measured time since receiving the VPS timestamp."
+ $report.clockHandoffMilliseconds=$handoffMs
+ $start=Invoke-LocalSupervised 'start' @{apiKey=$apiKey;apiSecret=$apiSecret;vpsEpochMilliseconds=($clock.epochMilliseconds+$handoffMs);verifyCallbackReplay=[bool]$TestCallbackReplay}
  $apiKey=$null;$apiSecret=$null
  if($start.browserUrl -cnotmatch '^http://127\.0\.0\.1:8080/paytm/supervised/browser\?code=[A-Za-z0-9_-]{43}$'){throw 'SUPERVISED_BROWSER_URL_REJECTED'}
  Start-Process $start.browserUrl
