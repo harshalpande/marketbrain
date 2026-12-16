@@ -106,6 +106,7 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
       }catch{$decision='UNAVAILABLE';$audit.reason='CLASSIFICATION_FAILED'}
       $audit.decision=switch($decision){'QUEUED'{'WATCH'} 'UNAVAILABLE'{'ERROR'} default{'SKIP'}}
       if($decision -eq 'GROUPED'){$audit.reason='GROUPED_EVENT'}
+      $audit.classifiedAt=[long](& $Clock)
       $s.articles[$key].audit=$audit
       if($audit.reason){$d[$audit.reason]=1+[int]$d[$audit.reason]}
       $field="watch_$decision";$d[$field]=1+[int]$d[$field]
