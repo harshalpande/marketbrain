@@ -49,6 +49,10 @@ function Get-DailyEnrichmentObservation([string]$Day){
    $result.failedChunks=[int]$run.failedChunks
    $result.schedulerEnabled=$run.schedulerEnabled
    $result.workerEnabled=$run.workerEnabled
+   if($run.targetDate -ceq $Day -and $run.failedChunks -gt 0 -and $run.runId -as [guid]){
+    $rows=Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/v1/market-data/backfills/instruments?jobId=$($run.runId)" -NoProxy -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop
+    $result.failedSymbols=@($rows | Where-Object {$_.failedChunks -gt 0 -and $_.symbol -cmatch '^[A-Z0-9&.-]{1,30}$'} | Select-Object -First 10 -ExpandProperty symbol)
+   }
   }
  }catch{}
  try{
