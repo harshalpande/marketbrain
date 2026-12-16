@@ -27,7 +27,17 @@ if($decision -isnot [string] -or $decision -cnotin 'BUY','SELL','HOLD','EXCLUDED
 $counts[$decision]++
 }
 return @{day=$day;status='ASSESSED';total=$report.items.Count;decisions=$counts}
-}catch [Management.Automation.ItemNotFoundException]{return @{day=$day;status='AWAITING_REPORT'}}
+}catch [Management.Automation.ItemNotFoundException]{
+$pending=@{day=$day;status='AWAITING_REPORT';featureStatus='UNAVAILABLE'}
+try{
+$feature=Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/v1/features/daily-automation/status?targetDate=$day" -NoProxy -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop
+if($feature.targetDate -ceq $day -and $feature.status -cmatch '^[A-Z_]{1,40}$'){
+$pending.featureStatus=$feature.status
+if($feature.lastErrorCode -cmatch '^[A-Z0-9_]{1,64}$'){$pending.featureError=$feature.lastErrorCode}
+}
+}catch{}
+return $pending
+}
 catch{return $invalid}
 }
 
