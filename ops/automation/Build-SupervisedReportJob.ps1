@@ -2,7 +2,20 @@
 param([switch]$Check)
 $ErrorActionPreference='Stop'
 $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Collect-SupervisedLoginReport.ps1'))
-$probe=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedBoundaryProbe.ps1'))
+# Bundle this repository-owned fixture at build time. The worker verifies the entire job hash.
+$boundary=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedBoundaryProbe.ps1')).Replace("`r`n","`n")
+$bytes=[Text.Encoding]::UTF8.GetBytes($boundary)
+$buffer=[IO.MemoryStream]::new()
+$encoder=[IO.Compression.BrotliStream]::new($buffer,[IO.Compression.CompressionLevel]::SmallestSize,$true)
+try{$encoder.Write($bytes)}finally{$encoder.Dispose()}
+$encoded=[Convert]::ToBase64String($buffer.ToArray())
+$buffer.Dispose()
+$probe=@'
+$fixtureBytes=[IO.MemoryStream]::new([Convert]::FromBase64String('BOUNDARY_FIXTURE'))
+$fixtureReader=[IO.StreamReader]::new([IO.Compression.BrotliStream]::new($fixtureBytes,[IO.Compression.CompressionMode]::Decompress))
+try{. ([scriptblock]::Create($fixtureReader.ReadToEnd()))}finally{$fixtureReader.Dispose()}
+'@.Replace('BOUNDARY_FIXTURE',$encoded)
+$probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'DailySwingCounts.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Collect-PaperDeliveryReport.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'PendingTelegramDelivery.ps1'))
 $probe+="`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'SupervisedGatewayObservation.ps1'))
@@ -78,6 +91,7 @@ if($Mode -eq 'Observe'){
    $checks.socketPresent=$LASTEXITCODE -eq 0
    $delivery.runtimeChecks=$checks
   }
+  $delivery.dailySwing=Get-DailySwingCounts
   [IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0
  }
 }

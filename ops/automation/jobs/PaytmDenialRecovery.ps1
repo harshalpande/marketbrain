@@ -2,65 +2,33 @@
 
 param([Parameter(Mandatory)][string]$ResultPath,[ValidateSet('Observe','Apply','FailureFixture')][string]$Mode='Observe')
 $ErrorActionPreference='Stop'
+$fixtureBytes=[IO.MemoryStream]::new([Convert]::FromBase64String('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'))
+$fixtureReader=[IO.StreamReader]::new([IO.Compression.BrotliStream]::new($fixtureBytes,[IO.Compression.CompressionMode]::Decompress))
+try{. ([scriptblock]::Create($fixtureReader.ReadToEnd()))}finally{$fixtureReader.Dispose()}
 
-
-function Invoke-SupervisedBoundaryProbe {
-$checks=@(
-@{name='STATUS_MISSING_TOKEN';method='Post';path='/api/v1/paytm/supervised/status';code=401},
-@{name='STATUS_WRONG_TOKEN';method='Post';path='/api/v1/paytm/supervised/status';code=401;wrongToken=$true},
-@{name='QUOTE_MISSING_TOKEN';method='Post';path='/api/v1/paytm/supervised/quote';code=401;body='{"securityId":2885}'},
-@{name='QUOTE_WRONG_TOKEN';method='Post';path='/api/v1/paytm/supervised/quote';code=401;wrongToken=$true;body='{"securityId":2885}'},
-@{name='REVIEW_QUOTE_MISSING_TOKEN';method='Post';path='/api/v1/paytm/supervised/review-quote';code=401;body='{"symbol":"RELIANCE"}'},
-@{name='REVIEW_QUOTE_WRONG_TOKEN';method='Post';path='/api/v1/paytm/supervised/review-quote';code=401;wrongToken=$true;body='{"symbol":"RELIANCE"}'},
-@{name='CALLBACK_WITHOUT_COOKIE';method='Get';path='/paytm/callback?state=fixture&requestToken=fixture';code=400},
-@{name='CALLBACK_REPEAT_WITHOUT_COOKIE';method='Get';path='/paytm/callback?state=fixture&requestToken=fixture';code=400},
-@{name='BROWSER_INVALID_CODE';method='Get';path='/paytm/supervised/browser?code=fixture';code=400}
-)
-$results=@();$watch=[Diagnostics.Stopwatch]::StartNew()
-foreach($check in $checks){
-$args=@{Uri=('http://127.0.0.1:8080'+$check.path);Method=$check.method;NoProxy=$true;TimeoutSec=8;MaximumRedirection=0;SkipHttpErrorCheck=$true;Headers=@{'X-MarketBrain-Paytm-Supervised'='supervised-paper'}}
-if($check.wrongToken){$args.Headers['X-MarketBrain-Paper-Read-Token']='invalid-fixture'}
-if($check.body){$args.ContentType='application/json';$args.Body=$check.body}
-try {
-$reply=Invoke-WebRequest @args
-$actual=[int]$reply.StatusCode
-$noStore=([string]($reply.Headers['Cache-Control'] -join ',') -match '(^|[, ])no-store($|[, ])')
-$results+=@{name=$check.name;expectedStatus=$check.code;actualStatus=$actual;noStore=$noStore;passed=($actual -eq $check.code -and $noStore)}
-}catch{$results+=@{name=$check.name;expectedStatus=$check.code;actualStatus=0;noStore=$false;passed=$false}}
-}
-$passed=(@($results|Where-Object passed -NE $true).Count -eq 0)
-return @{version=1;test='SUPERVISED_APPLICATION_BOUNDARY_PROBES';passed=$passed;checks=$results;elapsedSeconds=$watch.Elapsed.TotalSeconds;ordersEnabled=$false;brokerCredentialsUsed=$false;sessionCreated=$false;status=$(if($passed){'BOUNDARY_PROBES_PASSED_CALLBACK_LIFECYCLE_PENDING'}else{'BOUNDARY_PROBES_REVIEW_REQUIRED'})}
-}
-
-
-
-function Invoke-SupervisedReviewBoundaryProbe {
-$r=@{test='DEPLOYED_REVIEW_QUOTE_BOUNDARY';passed=$false;checks=@();ordersEnabled=$false;sessionCreated=$false;failure=$null}
-$token=$null;$headers=$null
+function Get-DailySwingCounts([string]$Directory='C:\MarketBrainData\Review\daily-swing-shadow',
+[DateTimeOffset]$Now=[DateTimeOffset]::UtcNow){
+$day=$Now.ToOffset([TimeSpan]::FromMinutes(330)).ToString('yyyy-MM-dd',[cultureinfo]::InvariantCulture)
+$invalid=@{day=$day;status='REPORT_UNAVAILABLE'}
 try{
-$token=Get-SupervisedReadToken 'REVIEW_APPLICATION_NOT_UNIQUE' 'REVIEW_TOKEN_INVALID'
-$headers=@{'X-MarketBrain-Paper-Read-Token'=$token;'X-MarketBrain-Paytm-Supervised'='supervised-paper'}
-$base='http://127.0.0.1:8080/api/v1/paytm/supervised/'
-$state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
-if($state.status -cne 'LOCKED' -or $state.ordersEnabled -ne $false){throw 'REVIEW_SESSION_MUST_BE_LOCKED'}
-foreach($h in @('NONE','Origin','Forwarded','X-Forwarded-For','X-Forwarded-Host','X-Forwarded-Proto')){
-$requestHeaders=$headers.Clone()
-if($h -ne 'NONE'){$requestHeaders[$h]='untrusted-fixture'}
-$reply=Invoke-WebRequest -Uri ($base+'review-quote') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -SkipHttpErrorCheck -Headers $requestHeaders -ContentType 'application/json' -Body '{"symbol":"RELIANCE","securityId":1,"fresh":true,"lastPrice":999,"reviewEligible":true,"ordersEnabled":true}'
-if($reply.Content.Length -gt 4096){throw 'REVIEW_RESPONSE_TOO_LARGE'}
-$v=$reply.Content|ConvertFrom-Json
-$expected=if($h -eq 'NONE'){200}else{401}
-$expectedStatus=if($h -eq 'NONE'){'SUPERVISED_SESSION_LOCKED'}else{'UNAUTHORIZED'}
-$ok=([int]$reply.StatusCode -eq $expected -and $v.status -ceq $expectedStatus -and [string]($reply.Headers['Cache-Control'] -join ',') -match '(^|[, ])no-store($|[, ])')
-if($h -eq 'NONE'){$ok=$ok -and $v.reviewEligible -eq $false -and $v.ordersEnabled -eq $false}
-$r.checks+=@{name=('REVIEW_'+$h.Replace('-','_').ToUpperInvariant());passed=[bool]$ok;expectedStatus=$expected;actualStatus=[int]$reply.StatusCode}
+foreach($path in @($Directory,(Join-Path $Directory "$day.json"))){
+$item=Get-Item -LiteralPath $path -ErrorAction Stop
+if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $invalid}
 }
-$state=Invoke-RestMethod -Uri ($base+'status') -Method Post -NoProxy -TimeoutSec 8 -MaximumRedirection 0 -Headers $headers
-$r.finalLocked=($state.status -ceq 'LOCKED' -and $state.ordersEnabled -eq $false)
-$r.passed=($r.finalLocked -and @($r.checks|Where-Object passed -NE $true).Count -eq 0)
-}catch{$r.failure=if($_.Exception.Message -cmatch '^REVIEW_[A-Z_]+$'){$_.Exception.Message}else{'REVIEW_BOUNDARY_FAILED'}}
-finally{$token=$null;$headers=$null;$requestHeaders=$null}
-return $r
+if($item.PSIsContainer -or $item.Length -gt 8MB){return $invalid}
+$report=[IO.File]::ReadAllText($item.FullName)|ConvertFrom-Json -AsHashtable -ErrorAction Stop
+if($report.version -cne 'DAILY_SMA20_SHADOW_V1' -or $report.day -cne $day -or
+$report.ordersEnabled -isnot [bool] -or $report.ordersEnabled -or
+$report.items -isnot [Collections.IDictionary] -or $report.items.Count -lt 500){return $invalid}
+$counts=@{BUY=0;SELL=0;HOLD=0;EXCLUDED=0}
+foreach($row in $report.items.Values){
+$decision=$row.assessment.decision
+if($decision -isnot [string] -or $decision -cnotin 'BUY','SELL','HOLD','EXCLUDED'){return $invalid}
+$counts[$decision]++
+}
+return @{day=$day;status='ASSESSED';total=$report.items.Count;decisions=$counts}
+}catch [Management.Automation.ItemNotFoundException]{return @{day=$day;status='AWAITING_REPORT'}}
+catch{return $invalid}
 }
 
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
@@ -631,6 +599,7 @@ if($LASTEXITCODE -notin @(0,1)){throw 'PUBLISHER_SOCKET_OBSERVATION_FAILED'}
 $checks.socketPresent=$LASTEXITCODE -eq 0
 $delivery.runtimeChecks=$checks
 }
+$delivery.dailySwing=Get-DailySwingCounts
 [IO.File]::WriteAllText($ResultPath,($delivery|ConvertTo-Json -Depth 8));exit 0
 }
 }
@@ -638,6 +607,8 @@ $delivery.runtimeChecks=$checks
 $result=[ordered]@{version=1;test='SUPERVISED_LOGIN_REPORT_COLLECTION';passed=$false;ordersEnabled=$false;failure=$null}
 try{
 if($Mode -ne 'Observe'){throw 'REPORT_OBSERVE_ONLY'}
+if(-not (Get-Command Get-DailySwingCounts -ErrorAction SilentlyContinue)){. "$PSScriptRoot/DailySwingCounts.ps1"}
+$result.dailySwing=Get-DailySwingCounts
 $news=Join-Path $env:LOCALAPPDATA 'MarketBrainMarketaux/latest.json'
 if([IO.File]::Exists($news)){
 try{

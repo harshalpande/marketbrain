@@ -3,7 +3,25 @@ $ErrorActionPreference='Stop'
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('mb-report-fixture-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $dir
 try {
+ . "$PSScriptRoot/DailySwingCounts.ps1"
  $source=[IO.File]::ReadAllText("$PSScriptRoot/Collect-SupervisedLoginReport.ps1").Replace('C:\MarketBrainData\Review',$dir)
+ $swing=Join-Path $dir 'daily-swing-shadow'
+ $instant=[DateTimeOffset]'2026-12-15T19:00:00Z'
+ $absent=Get-DailySwingCounts $swing $instant
+ if($absent.status -ne 'AWAITING_REPORT' -or $absent.day -ne '2026-12-16' -or $absent.ContainsKey('total')){throw 'SWING_MISSING_OR_DATE'}
+ $null=New-Item -ItemType Directory $swing
+ $items=@{}
+ foreach($n in 0..499){$items["$n"]=@{assessment=@{decision=@('BUY','SELL','HOLD','EXCLUDED')[$n%4]};symbol='PRIVATE_FIXTURE'}}
+ $daily=@{version='DAILY_SMA20_SHADOW_V1';day=$absent.day;ordersEnabled=$false;items=$items}
+ $dailyPath=Join-Path $swing "$($absent.day).json"
+ $daily|ConvertTo-Json -Depth 6|Set-Content $dailyPath
+ $counts=Get-DailySwingCounts $swing $instant
+ if($counts.total -ne 500 -or $counts.status -ne 'ASSESSED' -or $counts.decisions.Count -ne 4 -or @($counts.decisions.Values|Where-Object {$_ -ne 125}).Count -or ($counts|ConvertTo-Json -Depth 5) -match 'PRIVATE_FIXTURE'){throw 'SWING_AGGREGATION'}
+ $items['0'].assessment.decision='unexpected'
+ $daily|ConvertTo-Json -Depth 6|Set-Content $dailyPath
+ if((Get-DailySwingCounts $swing $instant).status -ne 'REPORT_UNAVAILABLE'){throw 'SWING_INVALID_DECISION'}
+ if((Get-DailySwingCounts $swing $instant.AddDays(1)).status -ne 'AWAITING_REPORT'){throw 'SWING_STALE_REPORT'}
+ $source=$source.Replace('$result.dailySwing=Get-DailySwingCounts',('$result.dailySwing=Get-DailySwingCounts -Directory "'+$swing+'"'))
  $newsRoot=Join-Path $dir 'news-fixture'
  $null=New-Item -Type Directory $newsRoot
  $newsPath=Join-Path $newsRoot 'latest.json'

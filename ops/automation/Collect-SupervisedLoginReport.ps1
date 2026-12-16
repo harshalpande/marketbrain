@@ -5,6 +5,8 @@ $ErrorActionPreference='Stop'
 $result=[ordered]@{version=1;test='SUPERVISED_LOGIN_REPORT_COLLECTION';passed=$false;ordersEnabled=$false;failure=$null}
 try{
  if($Mode -ne 'Observe'){throw 'REPORT_OBSERVE_ONLY'}
+ if(-not (Get-Command Get-DailySwingCounts -ErrorAction SilentlyContinue)){. "$PSScriptRoot/DailySwingCounts.ps1"}
+ $result.dailySwing=Get-DailySwingCounts
  $news=Join-Path $env:LOCALAPPDATA 'MarketBrainMarketaux/latest.json'
  if([IO.File]::Exists($news)){
   try{
