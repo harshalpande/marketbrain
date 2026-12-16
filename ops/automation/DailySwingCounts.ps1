@@ -29,7 +29,44 @@ function Get-DailySwingCounts([string]$Directory='C:\MarketBrainData\Review\dail
     if($feature.lastErrorCode -cmatch '^[A-Z0-9_]{1,64}$'){$pending.featureError=$feature.lastErrorCode}
    }
   }catch{}
+  if($pending.featureStatus -eq 'NOT_SCHEDULED'){
+   $pending.enrichment=Get-DailyEnrichmentObservation $day
+  }
   return $pending
  }
  catch{return $invalid}
+}
+
+function Get-DailyEnrichmentObservation([string]$Day){
+ $base='http://127.0.0.1:8080/api/v1/market-data/daily-enrichment'
+ $result=@{latestStatus='UNAVAILABLE';logStatus='UNAVAILABLE'}
+ try{
+  $run=Invoke-RestMethod -Uri "$base/runs/latest" -NoProxy -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop
+  if($run.targetDate -cmatch '^\d{4}-\d{2}-\d{2}$' -and $run.status -cmatch '^[A-Z_]{1,40}$'){
+   $result.latestDay=$run.targetDate
+   $result.latestStatus=$run.status
+   $result.completedChunks=[int]$run.completedChunks
+   $result.failedChunks=[int]$run.failedChunks
+   $result.schedulerEnabled=$run.schedulerEnabled
+   $result.workerEnabled=$run.workerEnabled
+  }
+ }catch{}
+ try{
+  $ids=@(docker.exe ps -q --filter 'label=com.docker.compose.service=marketbrain-service' 2>$null)
+  if($LASTEXITCODE -ne 0 -or $ids.Count -ne 1 -or $ids[0] -cnotmatch '^[a-f0-9]{12}$'){return $result}
+  $events=@{}
+  docker.exe logs --since "${Day}T15:55:00+05:30" --until "${Day}T18:15:00+05:30" --tail 3000 $ids[0] 2>&1 | ForEach-Object {
+   $line=[string]$_
+   $reason=switch -Regex ($line){
+    "Daily enrichment is waiting for provider readiness for ${Day}: (READY|WAITING_FOR_TARGET_DATE|PROVIDER_CHECK_FAILED)" {$Matches[1];break}
+    'Daily enrichment scheduling stopped safely:' {'SCHEDULER_EXCEPTION';break}
+    'Daily enrichment was not created because .* instruments are blocked' {'INSTRUMENTS_BLOCKED';break}
+    'Daily enrichment scheduler is enabled but .* worker is disabled' {'WORKER_DISABLED';break}
+    "Daily enrichment is already current through ${Day}" {'ALREADY_CURRENT';break}
+   }
+   if($reason){$events[$reason]=1+[int]$events[$reason]}
+  }
+  if($LASTEXITCODE -eq 0){$result.logStatus='CHECKED';$result.events=$events}
+ }catch{}
+ return $result
 }

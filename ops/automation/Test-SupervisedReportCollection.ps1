@@ -8,8 +8,17 @@ try {
  $swing=Join-Path $dir 'daily-swing-shadow'
  $instant=[DateTimeOffset]'2026-12-15T19:00:00Z'
  function Invoke-RestMethod {param($Uri,[switch]$NoProxy,$MaximumRedirection,$TimeoutSec,$ErrorAction)
+  if($Uri.EndsWith('/runs/latest')){return @{targetDate='2026-12-15';status='COMPLETED';completedChunks=500;failedChunks=0;schedulerEnabled=$true;workerEnabled=$true}}
   return @{targetDate=$Uri.Split('=')[-1];status='REVIEW_REQUIRED';lastErrorCode='DATABASE_QUALITY'}
  }
+ function docker.exe {
+  $global:LASTEXITCODE=0
+  if($args[0] -eq 'ps'){return '0123456789ab'}
+  'Daily enrichment is waiting for provider readiness for 2026-12-16: PROVIDER_CHECK_FAILED.'
+  'Unrelated message PRIVATE_FIXTURE'
+ }
+ $upstream=Get-DailyEnrichmentObservation '2026-12-16'
+ if($upstream.latestDay -ne '2026-12-15' -or $upstream.events.PROVIDER_CHECK_FAILED -ne 1 -or ($upstream|ConvertTo-Json) -match 'PRIVATE_FIXTURE'){throw 'UPSTREAM_DATE_OR_FILTER'}
  $absent=Get-DailySwingCounts $swing $instant
  if($absent.featureError -ne 'DATABASE_QUALITY' -or $absent.featureStatus -ne 'REVIEW_REQUIRED' -or $absent.status -ne 'AWAITING_REPORT' -or $absent.day -ne '2026-12-16' -or $absent.ContainsKey('total')){throw 'SWING_MISSING_OR_DATE'}
  $null=New-Item -ItemType Directory $swing

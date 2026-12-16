@@ -2,45 +2,9 @@
 
 param([Parameter(Mandatory)][string]$ResultPath,[ValidateSet('Observe','Apply','FailureFixture')][string]$Mode='Observe')
 $ErrorActionPreference='Stop'
-$fixtureBytes=[IO.MemoryStream]::new([Convert]::FromBase64String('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'))
+$fixtureBytes=[IO.MemoryStream]::new([Convert]::FromBase64String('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'))
 $fixtureReader=[IO.StreamReader]::new([IO.Compression.BrotliStream]::new($fixtureBytes,[IO.Compression.CompressionMode]::Decompress))
 try{. ([scriptblock]::Create($fixtureReader.ReadToEnd()))}finally{$fixtureReader.Dispose()}
-
-function Get-DailySwingCounts([string]$Directory='C:\MarketBrainData\Review\daily-swing-shadow',
-[DateTimeOffset]$Now=[DateTimeOffset]::UtcNow){
-$day=$Now.ToOffset([TimeSpan]::FromMinutes(330)).ToString('yyyy-MM-dd',[cultureinfo]::InvariantCulture)
-$invalid=@{day=$day;status='REPORT_UNAVAILABLE'}
-try{
-foreach($path in @($Directory,(Join-Path $Directory "$day.json"))){
-$item=Get-Item -LiteralPath $path -ErrorAction Stop
-if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return $invalid}
-}
-if($item.PSIsContainer -or $item.Length -gt 8MB){return $invalid}
-$report=[IO.File]::ReadAllText($item.FullName)|ConvertFrom-Json -AsHashtable -ErrorAction Stop
-if($report.version -cne 'DAILY_SMA20_SHADOW_V1' -or $report.day -cne $day -or
-$report.ordersEnabled -isnot [bool] -or $report.ordersEnabled -or
-$report.items -isnot [Collections.IDictionary] -or $report.items.Count -lt 500){return $invalid}
-$counts=@{BUY=0;SELL=0;HOLD=0;EXCLUDED=0}
-foreach($row in $report.items.Values){
-$decision=$row.assessment.decision
-if($decision -isnot [string] -or $decision -cnotin 'BUY','SELL','HOLD','EXCLUDED'){return $invalid}
-$counts[$decision]++
-}
-return @{day=$day;status='ASSESSED';total=$report.items.Count;decisions=$counts}
-}catch [Management.Automation.ItemNotFoundException]{
-$pending=@{day=$day;status='AWAITING_REPORT';featureStatus='UNAVAILABLE'}
-try{
-$feature=Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/v1/features/daily-automation/status?targetDate=$day" -NoProxy -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop
-if($feature.targetDate -ceq $day -and $feature.status -cmatch '^[A-Z_]{1,40}$'){
-$pending.featureStatus=$feature.status
-if($feature.lastErrorCode -cmatch '^[A-Z0-9_]{1,64}$'){$pending.featureError=$feature.lastErrorCode}
-}
-}catch{}
-return $pending
-}
-catch{return $invalid}
-}
-
 function Get-PaperDeliveryReport([string]$Directory='C:\MarketBrainData\Review') {
 $files=@(Get-ChildItem -LiteralPath $Directory -File | Where-Object {$_.Name -cmatch '^(paper-(delivery|publisher-(?:preflight|rehearsal|install|custody|credential|access|window))-[0-9]{8}-[0-9]{6}-[a-f0-9]{12}|paytm-scheduled-signing-[0-9]{8}-[0-9]{6}-[a-f0-9]{32}|(?:gateway-heartbeat|paytm-supervised-(login|deployment|ledger))-[a-f0-9]{32})\.json$'} | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1)
 if($files.Count -ne 1 -or $files[0].Name.StartsWith('paytm-supervised-')){return $null}
