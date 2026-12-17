@@ -14,7 +14,27 @@ import java.util.*;
 
 @Component
 final class DailySwingShadow {
-    record Item(String symbol, String isin, DailySwingPolicy.Row assessment, List<String> watchIds) {}
+    record Item(String symbol, String isin, DailySwingPolicy.Row assessment, List<String> watchIds,
+                VolumeSignal buySignal, VolumeSignal positionSignal, ClosedTrade closedTrade) {}
+    record VolumeSignal(LocalDate signalDay, BigDecimal ratio, String group) {
+        static VolumeSignal at(LocalDate day, BigDecimal ratio) {
+            if (ratio == null || ratio.signum() < 0) return new VolumeSignal(day, null, "UNKNOWN");
+            return new VolumeSignal(day, ratio, ratio.compareTo(BigDecimal.ONE) > 0 ? "ABOVE_AVERAGE" : "AT_OR_BELOW_AVERAGE");
+        }
+    }
+    record ClosedTrade(VolumeSignal entrySignal, String exitReason) {}
+
+    static Item observedItem(String symbol, String isin, DailySwingPolicy.Row row, List<String> watches,
+                             LocalDate day, BigDecimal ratio, Item old) {
+        var signal = "BUY".equals(row.decision()) ? VolumeSignal.at(day, ratio) : null;
+        VolumeSignal held = null;
+        if (row.position() != null && old != null) {
+            held = "PAPER_BUY".equals(row.openingEvent()) ? old.buySignal() : old.positionSignal();
+        }
+        var closed = "PAPER_SELL".equals(row.openingEvent())
+                ? new ClosedTrade(old.positionSignal(), old.assessment().reason()) : null;
+        return new Item(symbol, isin, row, watches, signal, held, closed);
+    }
     // Capture the evidence actually visible at assessment; corroboration is a separate step.
     static Map<String,List<String>> observedWatches(Path inbox, LocalDate day, Instant now) throws IOException {
         Map<String,List<String>> result=new HashMap<>();
@@ -108,7 +128,7 @@ final class DailySwingShadow {
                      b.classification='ELIGIBLE' AND b.effective_as_of=? AND b.latest_close=a.previous_close
                        AND NOT EXISTS (SELECT 1 FROM market_candle m WHERE m.instrument_id=a.instrument_id
                        AND m.interval_code='days:1' AND m.is_complete AND m.opened_at>=?
-                       AND m.opened_at<?) AS continuous
+                       AND m.opened_at<?) AS continuous, a.volume_ratio20
                     FROM feature_snapshot_item a JOIN instrument i ON i.id=a.instrument_id
                     LEFT JOIN feature_snapshot_item b ON b.run_id=? AND b.instrument_id=a.instrument_id
                     WHERE a.run_id=? ORDER BY a.instrument_id
@@ -118,15 +138,16 @@ final class DailySwingShadow {
                 var bar=new DailySwingPolicy.Bar(rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getBigDecimal(6),
                         linked?rs.getBigDecimal(7):null,linked?rs.getBigDecimal(8):null);
                 var assessment=policy.assess(day,bar,old==null?null:old.assessment,contiguous && linked);
-                items.put(id,new Item(rs.getString(2),rs.getString(3),assessment,watches.getOrDefault(rs.getString(3),List.of())));
+                items.put(id,observedItem(rs.getString(2),rs.getString(3),assessment,watches.getOrDefault(rs.getString(3),List.of()),
+                        day,rs.getBigDecimal("volume_ratio20"),old));
             },day,day,previous.day,(previous.day==null?day:previous.day.plusDays(1)).atStartOfDay(IST).toOffsetDateTime(),
                 day.atStartOfDay(IST).toOffsetDateTime(),previous.id,runs.getFirst().id);
             if(items.size()!=500)throw new IllegalStateException("Incomplete swing universe");
             // Keep open sleeves visible even when an issuer leaves the daily universe.
             if(last!=null)last.items.forEach((id,item)->{
                 if(item.assessment.position()!=null && !items.containsKey(id))
-                    items.put(id,new Item(item.symbol,item.isin,policy.assess(day,
-                            new DailySwingPolicy.Bar(null,null,null,null,null),item.assessment,false),List.of()));
+                    items.put(id,observedItem(item.symbol,item.isin,policy.assess(day,
+                            new DailySwingPolicy.Bar(null,null,null,null,null),item.assessment,false),List.of(),day,null,item));
             });
             var report=new Report(VERSION,day,now.toInstant(),runs.getFirst().id.toString(),Objects.toString(previous.id,null),
                     budget,target,costs,items,false);
