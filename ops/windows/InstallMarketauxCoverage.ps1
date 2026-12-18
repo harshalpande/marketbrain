@@ -8,7 +8,16 @@ $name='MarketBrain-Marketaux-Free-Coverage'
 $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
 $exe=(Get-Process -Id $PID).Path
 $task=Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue
-if($task -and ($task.Description -notin @('MarketBrain 14-day Marketaux Free coverage pilot','MarketBrain daily Marketaux Free coverage') -or $task.Principal.UserId -ine $user)){throw 'MARKETAUX_TASK_NAME_IN_USE'}
+if($task){
+ if($task.Description -notin @('MarketBrain 14-day Marketaux Free coverage pilot','MarketBrain daily Marketaux Free coverage')){throw 'MARKETAUX_TASK_DESCRIPTION_MISMATCH'}
+ $account=[string]$task.Principal.UserId
+ if($account -match '^S-1-'){
+  $sid=[Security.Principal.SecurityIdentifier]::new($account)
+ }else{
+  $sid=([Security.Principal.NTAccount]::new($account)).Translate([Security.Principal.SecurityIdentifier])
+ }
+ if(!$sid.Equals([Security.Principal.WindowsIdentity]::GetCurrent().User)){throw 'MARKETAUX_TASK_OWNER_MISMATCH'}
+}
 $india=[TimeZoneInfo]::FindSystemTimeZoneById('India Standard Time')
 $today=[TimeZoneInfo]::ConvertTime([DateTimeOffset]::UtcNow,$india).Date
 # Daily triggers are presented to Windows in local time. Explicit offsets keep the intended IST times.

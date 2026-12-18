@@ -69,7 +69,7 @@ try{
   $beforeState=(Get-FileHash (Join-Path (Get-MarketauxRoot) 'coverage.json')).Hash
   $installed=[pscustomobject]@{
    Description='MarketBrain 14-day Marketaux Free coverage pilot'
-   Principal=@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().Name}
+   Principal=@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
    Actions=@(@{Execute=(Get-Process -Id $PID).Path;Arguments=('-NoProfile -NonInteractive -File "'+(Join-Path $PSScriptRoot 'InvokeMarketauxCoverage.ps1')+'"')})
    Settings=@{Enabled=$true}
    Triggers=@(1..24|ForEach-Object {[pscustomobject]@{EndBoundary='2026-12-29T00:00:00+05:30'}})
