@@ -2,7 +2,7 @@
 param([Parameter(Mandatory)][string]$ResultPath,[ValidateSet('Apply','Observe')][string]$Mode)
 $ErrorActionPreference='Stop'
 $name='MarketBrain-Marketaux-Free-Coverage'
-$revision='985f1793da82cee8a6ddf54e37d162e188ebe970'
+$revision='edff99f90cd173ebb3bffec7e12240f995f37e2c'
 $result=@{passed=$false;ordersEnabled=$false;stage='Inspect task'}
 try{
  $task=Get-ScheduledTask -TaskName $name -TaskPath '\'
