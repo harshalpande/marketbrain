@@ -35,8 +35,10 @@ try{
  Assert-Equal $r.requestsLast24h 1
  $r=Invoke-MarketauxPoll $root {} -AccessCheck -Clock $later
  Assert-Equal $r.status 'PROVIDER_PAUSED'
- $r=Invoke-MarketauxPoll $root {throw 'Expired pilot called provider'} -Clock {1798670000L}
- Assert-Equal $r.status 'PILOT_ENDED'
+ $r=Invoke-MarketauxPoll $root $fixture -Clock {1798670000L}
+ Assert-Equal $r.status 'COLLECTED'
+ Assert-Equal $r.today.duplicates 1
+ Assert-Equal $r.requestsLast24h 1
  $handle=[IO.File]::Open((Join-Path $root 'coverage.lock'),'Open','ReadWrite','None')
  try{
   $blocked=$false
@@ -50,11 +52,11 @@ try{
   $env:LOCALAPPDATA=$profileRoot
   function Read-Host {param($Prompt,[switch]$AsSecureString) ConvertTo-SecureString 'fixture-only' -AsPlainText -Force}
   function Get-ScheduledTask {}
-  function New-ScheduledTaskTrigger {[pscustomobject]@{StartBoundary='';EndBoundary=''}}
+  function New-ScheduledTaskTrigger {[pscustomobject]@{StartBoundary='';EndBoundary='';Enabled=$true;DaysInterval=1}}
   function New-ScheduledTaskAction { 'fixture action' }
   function New-ScheduledTaskSettingsSet { 'fixture settings' }
   function New-ScheduledTaskPrincipal { 'fixture principal' }
-  function Register-ScheduledTask {param($Trigger) Assert-Equal $Trigger.Count 24}
+  function Register-ScheduledTask {param($Trigger) Assert-Equal $Trigger.Count 24; Assert-Equal @($Trigger|Where-Object EndBoundary).Count 0}
   function Start-ScheduledTask {
    $installRoot=Get-MarketauxRoot
    $key=Get-Content (Join-Path $installRoot 'token.dpapi') -Raw|ConvertTo-SecureString
@@ -64,6 +66,21 @@ try{
   & "$PSScriptRoot/InstallMarketauxCoverage.ps1"
   $latest=Get-Content -Raw (Join-Path (Get-MarketauxRoot) 'latest.json')|ConvertFrom-Json
   Assert-Equal $latest.status 'COLLECTED'
+  $beforeState=(Get-FileHash (Join-Path (Get-MarketauxRoot) 'coverage.json')).Hash
+  $installed=[pscustomobject]@{
+   Description='MarketBrain 14-day Marketaux Free coverage pilot'
+   Principal=@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().Name}
+   Actions=@(@{Execute=(Get-Process -Id $PID).Path;Arguments=('-NoProfile -NonInteractive -File "'+(Join-Path $PSScriptRoot 'InvokeMarketauxCoverage.ps1')+'"')})
+   Settings=@{Enabled=$true}
+   Triggers=@(1..24|ForEach-Object {[pscustomobject]@{EndBoundary='2026-12-29T00:00:00+05:30'}})
+  }
+  function Get-ScheduledTask {return $installed}
+  function Set-ScheduledTask {param($TaskName,$TaskPath,$Trigger) $installed.Triggers=$Trigger}
+  function Read-Host {throw 'Upgrade unexpectedly requested a credential'}
+  & "$PSScriptRoot/InstallMarketauxCoverage.ps1" -UpgradeExisting
+  function Set-ScheduledTask {throw 'Already upgraded'}
+  & "$PSScriptRoot/InstallMarketauxCoverage.ps1" -UpgradeExisting
+  Assert-Equal (Get-FileHash (Join-Path (Get-MarketauxRoot) 'coverage.json')).Hash $beforeState
  }finally{$env:LOCALAPPDATA=$originalLocal}
  Write-Host 'MARKETAUX_OFFLINE_COVERAGE_CHECKS_PASSED'
 }finally{

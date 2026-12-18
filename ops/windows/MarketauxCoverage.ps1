@@ -1,4 +1,4 @@
-# Shared by the access check and the 14-day coverage pilot. All durable times are Unix seconds.
+# Shared by the access check and the daily coverage collector. All durable times are Unix seconds.
 function Write-MarketauxJson($Path,$Value){
  $bytes=[Text.Encoding]::UTF8.GetBytes(($Value|ConvertTo-Json -Depth 8 -Compress))
  $temp="$Path.$([guid]::NewGuid().ToString('N')).tmp"
@@ -53,7 +53,7 @@ function Invoke-MarketauxPoll($Root,[scriptblock]$Fetch,[switch]$AccessCheck,[sc
   if(!$s.days.Contains($day)){$s.days[$day]=@{attempts=0;failures=0;results=0;unique=0;duplicates=0;invalid=0}}
   $d=$s.days[$day];$count=0
   foreach($n in 'timedUnique','totalDelaySeconds','maxDelaySeconds'){if(!$d.Contains($n)){$d[$n]=0L}}
-  $status=if(!$AccessCheck -and (!$s.pilotStart -or $now -ge $s.pilotStart+14*86400)){'PILOT_ENDED'}
+  $status=if(!$AccessCheck -and !$s.pilotStart){'MARKETAUX_SETUP_REQUIRED'}
    elseif($s.pausedUntil -gt $now){'PROVIDER_PAUSED'}
    elseif($s.requests.Count -ge 25){'BUDGET_REACHED'}
    elseif(!$AccessCheck -and $s.lastAttempt -gt $now-900){'RECENT_POLL'}
