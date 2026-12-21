@@ -46,16 +46,7 @@ public class ChunkCheck {
  $lines=@(docker.exe exec $cid java "-Dloader.path=$remote/" '-Dloader.main=ChunkCheck' -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher 2>&1)
  if($LASTEXITCODE -ne 0){throw 'QUERY_FAILED'}
  foreach($line in $lines){
-  if([string]$line -cmatch '^INE133A010(?:11|29)\|(?:INTRADAY|HISTORICAL)\|\d{3}\|(?:NONE|UDAPI\d+)\|\d+){$r.rows+=[string]$line}
- }
- $r.passed=$r.rows.Count -gt 0
-} catch{$r.failure=$_.FullyQualifiedErrorId}
-finally{
- if($cid -and $remote -cmatch '^/tmp/mb-chunk-[a-f0-9]{32}$'){docker.exe exec $cid rm -f "$remote/ChunkCheck.class" 2>$null|Out-Null;docker.exe exec $cid rmdir $remote 2>$null|Out-Null}
- if(Test-Path -LiteralPath $dir){foreach($f in 'ChunkCheck.class','ChunkCheck.java'){Remove-Item -LiteralPath (Join-Path $dir $f) -ErrorAction SilentlyContinue};if(!(Get-ChildItem -LiteralPath $dir)){Remove-Item -LiteralPath $dir}}
- [IO.File]::WriteAllText($ResultPath,($r|ConvertTo-Json))
-}
-if(!$r.passed){exit 1}){$r.rows+=[string]$line}
+  if([string]$line -cmatch '^INE133A010(?:11|29)\|(?:INTRADAY|HISTORICAL)\|\d{3}\|(?:NONE|UDAPI\d+)\|\d+$'){$r.rows+=[string]$line}
  }
  $r.passed=$r.rows.Count -gt 0
 } catch{$r.failure=$_.FullyQualifiedErrorId}
