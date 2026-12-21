@@ -11,19 +11,25 @@ try{
  $cid=$container[0]
  $null=New-Item -ItemType Directory $dir
  [IO.File]::WriteAllText((Join-Path $dir 'ChunkCheck.java'),@'
-import java.sql.*;
+import java.net.*;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.regex.*;
 public class ChunkCheck {
  public static void main(String[] args) throws Exception {
-  String query="SELECT j.requested_to,c.from_date,c.to_date,c.status,c.attempts,c.last_error_code,c.provider_instrument_key FROM historical_backfill_job j JOIN historical_backfill_chunk c ON c.job_id=j.id WHERE j.job_type='DAILY' AND j.requested_to BETWEEN DATE '2026-12-14' AND DATE '2026-12-21' AND c.source_symbol='JSWDULUX' ORDER BY j.requested_to,c.id LIMIT 16";
-  try(Connection db=DriverManager.getConnection(System.getenv("MARKETBRAIN_DB_URL"),System.getenv("MARKETBRAIN_DB_USERNAME"),System.getenv("MARKETBRAIN_DB_PASSWORD"))){
-   db.setReadOnly(true);db.setAutoCommit(false);
-   try(Statement st=db.createStatement()){
-    st.setQueryTimeout(5);
-    try(ResultSet r=st.executeQuery(query)){
-     while(r.next()) System.out.println(r.getDate(1)+"|"+r.getDate(2)+"|"+r.getDate(3)+"|"+r.getString(4)+"|"+r.getInt(5)+"|"+r.getString(6)+"|"+r.getString(7));
-    }
+  var client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+  for(String key:new String[]{"INE133A01011","INE133A01029"}){
+   for(boolean intraday:new boolean[]{false,true}){
+    String path=(intraday?"intraday/":"")+"NSE_EQ%7C"+key+"/days/1"+(intraday?"":"/2026-12-20/2026-10-16");
+    var request=HttpRequest.newBuilder(URI.create("https://api.upstox.com/v3/historical-candle/"+path))
+        .timeout(Duration.ofSeconds(15)).header("Accept","application/json")
+        .header("Authorization","Bearer "+System.getenv("MARKETBRAIN_UPSTOX_ANALYTICS_TOKEN")).GET().build();
+    var response=client.send(request,HttpResponse.BodyHandlers.ofString());
+    var code=Pattern.compile("UDAPI[0-9]+").matcher(response.body());
+    var days=Pattern.compile("\"(2026-[0-9]{2}-[0-9]{2})T").matcher(response.body());
+    int n=0;while(days.find())n++;
+    System.out.println(key+"|"+(intraday?"INTRADAY":"HISTORICAL")+"|"+response.statusCode()+"|"+(code.find()?code.group():"NONE")+"|"+n);
    }
-   db.rollback();
   }
  }
 }
@@ -40,7 +46,16 @@ public class ChunkCheck {
  $lines=@(docker.exe exec $cid java "-Dloader.path=$remote/" '-Dloader.main=ChunkCheck' -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher 2>&1)
  if($LASTEXITCODE -ne 0){throw 'QUERY_FAILED'}
  foreach($line in $lines){
-  if([string]$line -cmatch '^\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d\|\d{4}-\d\d-\d\d\|[A-Z_]+\|[0-3]\|(?:null|[A-Z0-9_]{1,64})\|NSE_EQ\|[A-Z0-9]{12}$'){$r.rows+=[string]$line}
+  if([string]$line -cmatch '^INE133A010(?:11|29)\|(?:INTRADAY|HISTORICAL)\|\d{3}\|(?:NONE|UDAPI\d+)\|\d+){$r.rows+=[string]$line}
+ }
+ $r.passed=$r.rows.Count -gt 0
+} catch{$r.failure=$_.FullyQualifiedErrorId}
+finally{
+ if($cid -and $remote -cmatch '^/tmp/mb-chunk-[a-f0-9]{32}$'){docker.exe exec $cid rm -f "$remote/ChunkCheck.class" 2>$null|Out-Null;docker.exe exec $cid rmdir $remote 2>$null|Out-Null}
+ if(Test-Path -LiteralPath $dir){foreach($f in 'ChunkCheck.class','ChunkCheck.java'){Remove-Item -LiteralPath (Join-Path $dir $f) -ErrorAction SilentlyContinue};if(!(Get-ChildItem -LiteralPath $dir)){Remove-Item -LiteralPath $dir}}
+ [IO.File]::WriteAllText($ResultPath,($r|ConvertTo-Json))
+}
+if(!$r.passed){exit 1}){$r.rows+=[string]$line}
  }
  $r.passed=$r.rows.Count -gt 0
 } catch{$r.failure=$_.FullyQualifiedErrorId}
