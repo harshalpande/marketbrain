@@ -1,5 +1,6 @@
 package in.marketbrain.marketdata.daily;
 
+import in.marketbrain.marketdata.upstox.JswDuluxSplit;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -38,6 +39,11 @@ public class DailyEnrichmentPlanner {
         for (Candidate candidate : ordered) {
             LocalDate requestedFrom = candidate.lastStoredDate() == null
                     ? null : candidate.lastStoredDate().plusDays(1);
+            String dailyKey = JswDuluxSplit.dailyKey(candidate.symbol(), candidate.providerInstrumentKey(), targetDate);
+            if (JswDuluxSplit.NEW_KEY.equals(dailyKey) && !targetDate.isBefore(JswDuluxSplit.EFFECTIVE)
+                    && requestedFrom != null && requestedFrom.isBefore(JswDuluxSplit.EFFECTIVE)) {
+                requestedFrom = JswDuluxSplit.EFFECTIVE;
+            }
             int requestedDays = 0;
             String status;
             if (candidate.lastStoredDate() == null) {
@@ -53,7 +59,7 @@ public class DailyEnrichmentPlanner {
                     blocked++;
                 } else {
                     status = "FETCH_REQUIRED";
-                    fetchItems.add(new PlannedInstrument(candidate.instrumentId(), candidate.providerInstrumentKey(),
+                    fetchItems.add(new PlannedInstrument(candidate.instrumentId(), dailyKey,
                             candidate.symbol(), requestedFrom, targetDate));
                     totalDays += requestedDays;
                     earliestFrom = earliestFrom == null || requestedFrom.isBefore(earliestFrom)
@@ -61,7 +67,7 @@ public class DailyEnrichmentPlanner {
                 }
             }
             previewItems.add(new DailyEnrichmentPreview.Instrument(
-                    candidate.symbol(), candidate.providerInstrumentKey(), candidate.lastStoredDate(),
+                    candidate.symbol(), dailyKey, candidate.lastStoredDate(),
                     requestedFrom, targetDate, requestedDays, status));
         }
 
@@ -92,7 +98,7 @@ public class DailyEnrichmentPlanner {
             DailyEnrichmentPreview.Instrument item = items.get(index);
             canonical.append(candidate.instrumentId()).append('|')
                     .append(candidate.symbol()).append('|')
-                    .append(candidate.providerInstrumentKey()).append('|')
+                    .append(item.providerInstrumentKey()).append('|')
                     .append(value(item.lastStoredDate())).append('|')
                     .append(value(item.requestedFrom())).append('|')
                     .append(item.requestedTo()).append('|')

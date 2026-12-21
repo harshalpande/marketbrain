@@ -1,5 +1,6 @@
 package in.marketbrain.feature;
 
+import in.marketbrain.marketdata.upstox.JswDuluxSplit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +42,11 @@ public class FeaturePreviewService {
     }
 
     FeaturePreview previewFromCanonical(String symbol, LocalDate asOf, List<FeatureCandle> canonical) {
-        List<FeatureCandle> eligible = canonical.stream().filter(candle -> !candle.excluded()).toList();
+        boolean postSplit = JswDuluxSplit.SYMBOL.equals(symbol) && !asOf.isBefore(JswDuluxSplit.EFFECTIVE);
+        List<FeatureCandle> eligible = canonical.stream()
+                .filter(candle -> !candle.excluded())
+                .filter(candle -> !postSplit || !candle.tradingDate().isBefore(JswDuluxSplit.EFFECTIVE))
+                .toList();
         int excluded = canonical.size() - eligible.size();
         if (eligible.isEmpty()) {
             return response("NO_ELIGIBLE_DATA", symbol, asOf, canonical.size(), excluded, null, null,

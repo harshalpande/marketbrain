@@ -140,16 +140,37 @@ public class UpstoxMarketDataService {
 
     @Transactional
     public UpstoxImportResult importHistoricalCandles(UpstoxHistoricalRequest request) {
+        return historicalCandles(request, null);
+    }
+
+    private UpstoxImportResult historicalCandles(UpstoxHistoricalRequest request, Long splitInstrumentId) {
         UpstoxFetchResult<List<UpstoxCandle>> fetch = client.fetchHistoricalCandles(request);
         if (!fetch.succeeded()) {
             markSourceFailureUnlessDisabled(fetch);
             return UpstoxImportResult.providerFailure(fetch);
         }
-        return persistCandles(request, fetch.data(), "Historical");
+        return persistCandles(request, fetch.data(), "Historical", splitInstrumentId);
     }
 
     @Transactional
     public UpstoxImportResult importCurrentDailyCandles(UpstoxHistoricalRequest request) {
+        return currentDailyCandles(request, null);
+    }
+
+    @Transactional
+    public UpstoxImportResult importSplitDailyChunk(UpstoxHistoricalRequest request, long instrumentId, boolean current) {
+        if (!JswDuluxSplit.NEW_KEY.equals(request.instrumentKey()) || !"days:1".equals(request.intervalCode())
+                || request.fromDate().isBefore(JswDuluxSplit.EFFECTIVE)) {
+            throw new IllegalArgumentException("Unexpected JSWDULUX split request");
+        }
+        if (!JswDuluxSplit.hasActiveMapping(jdbcTemplate, instrumentId)) {
+            return new UpstoxImportResult("SPLIT_IDENTITY_MISMATCH", 0, 0, 0, 0, List.of(), List.of(),
+                    "The planned instrument has no matching active Upstox equity mapping.");
+        }
+        return current ? currentDailyCandles(request, instrumentId) : historicalCandles(request, instrumentId);
+    }
+
+    private UpstoxImportResult currentDailyCandles(UpstoxHistoricalRequest request, Long splitInstrumentId) {
         if (!"days:1".equals(request.intervalCode())) {
             throw new IllegalArgumentException("Current-day enrichment requires the days:1 interval");
         }
@@ -172,15 +193,20 @@ public class UpstoxMarketDataService {
             return UpstoxImportResult.providerFailure(intraday);
         }
         providerCandles.addAll(intraday.data());
-        return persistCandles(request, providerCandles, "Historical catch-up and current-day intraday");
+        return persistCandles(request, providerCandles, "Historical catch-up and current-day intraday", splitInstrumentId);
     }
 
     private UpstoxImportResult persistCandles(
             UpstoxHistoricalRequest request,
             List<UpstoxCandle> providerCandles,
-            String evidenceDescription
+            String evidenceDescription, Long splitInstrumentId
     ) {
-        Long instrumentId = findInstrumentId(request.instrumentKey());
+        if (splitInstrumentId != null && !validSplitBatch(request, providerCandles)) {
+            return new UpstoxImportResult("SPLIT_DAILY_RANGE_INVALID", providerCandles.size(), 0,
+                    providerCandles.size(), 0, List.of(), List.of(),
+                    "Expected valid post-split candles in the requested range including the target date.");
+        }
+        Long instrumentId = splitInstrumentId != null ? splitInstrumentId : findInstrumentId(request.instrumentKey());
         if (instrumentId == null) {
             return new UpstoxImportResult("INSTRUMENT_NOT_IMPORTED", providerCandles.size(), 0,
                     providerCandles.size(), 0, List.of(), List.of(),
@@ -308,6 +334,21 @@ public class UpstoxMarketDataService {
                 rs.getDate("effective_on").toLocalDate(), localDateOrNull(rs.getDate("announced_on")),
                 localDateOrNull(rs.getDate("record_on")), rs.getBigDecimal("amount"), rs.getString("ratio"),
                 rs.getString("details"), rs.getString("source_url")), instrument.id());
+    }
+
+    private boolean validSplitBatch(UpstoxHistoricalRequest request, List<UpstoxCandle> candles) {
+        boolean targetPresent = false;
+        for (UpstoxCandle candle : candles) {
+            if (!qualityService.validCandle(candle)) {
+                return false;
+            }
+            LocalDate date = candle.openedAt().atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
+            if (date.isBefore(request.fromDate()) || date.isAfter(request.toDate())) {
+                return false;
+            }
+            targetPresent |= date.equals(request.toDate());
+        }
+        return targetPresent;
     }
 
     private Long findInstrumentId(String instrumentKey) {

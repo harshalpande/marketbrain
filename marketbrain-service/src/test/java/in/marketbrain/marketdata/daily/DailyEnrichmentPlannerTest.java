@@ -60,4 +60,19 @@ class DailyEnrichmentPlannerTest {
         assertThat(preview.blockedInstruments()).isEqualTo(1);
         assertThat(preview.instruments().getFirst().status()).isEqualTo("CATCHUP_LIMIT_EXCEEDED");
     }
+
+    @Test
+    void usesSuccessorAtSplitAndResumesIncrementally() {
+        var split = LocalDate.of(2026, 10, 22);
+        var old = new DailyEnrichmentPlanner.Candidate(42, "NSE_EQ|INE133A01011", "JSWDULUX", split.minusDays(7));
+        var before = planner.plan(snapshotId, split.minusDays(1), 366, List.of(old)).fetchItems().getFirst();
+        assertThat(before.providerInstrumentKey()).isEqualTo(old.providerInstrumentKey());
+        var after = planner.plan(snapshotId, split, 366, List.of(old)).fetchItems().getFirst();
+        assertThat(after.providerInstrumentKey()).isEqualTo("NSE_EQ|INE133A01029");
+        assertThat(after.requestedFrom()).isEqualTo(split);
+        assertThat(after.instrumentId()).isEqualTo(42);
+        var current = new DailyEnrichmentPlanner.Candidate(42, old.providerInstrumentKey(), old.symbol(), split.plusDays(10));
+        assertThat(planner.plan(snapshotId, split.plusDays(11), 366, List.of(current)).fetchItems().getFirst()
+                .requestedFrom()).isEqualTo(split.plusDays(11));
+    }
 }

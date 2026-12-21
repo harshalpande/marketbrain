@@ -63,4 +63,31 @@ class UpstoxMarketDataServiceTest {
                 new BigDecimal("99"), new BigDecimal("100.5"),
                 new BigDecimal("1000"));
     }
+
+    @Test
+    void verifiesChunkIdentityAndRejectsOutOfRangeOrMissingTargetBeforeWriting() {
+        var client = mock(UpstoxReadOnlyClient.class);
+        var quality = mock(UpstoxDataQualityService.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var service = new UpstoxMarketDataService(client, quality, new UpstoxCandleBatchNormalizer(), jdbc);
+        var day = LocalDate.of(2026, 10, 22);
+        var req = new UpstoxHistoricalRequest(JswDuluxSplit.NEW_KEY, "days", 1, day, day);
+        assertThat(service.importSplitDailyChunk(req, 42L, true).status()).isEqualTo("SPLIT_IDENTITY_MISMATCH");
+        org.mockito.Mockito.verifyNoInteractions(client);
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(JswDuluxSplit.OLD_KEY), eq(JswDuluxSplit.NEW_KEY), eq(42L)))
+                .thenReturn(List.of(42L));
+        when(quality.validCandle(any())).thenReturn(true);
+        var today = candle("2026-10-22T03:45:00Z");
+        when(client.fetchIntradayCandles(any())).thenReturn(
+                UpstoxFetchResult.success(List.of()),
+                UpstoxFetchResult.success(List.of(candle("2026-10-21T03:45:00Z"), today)),
+                UpstoxFetchResult.success(List.of(today)));
+        assertThat(service.importSplitDailyChunk(req, 42L, true).status()).isEqualTo("SPLIT_DAILY_RANGE_INVALID");
+        assertThat(service.importSplitDailyChunk(req, 42L, true).status()).isEqualTo("SPLIT_DAILY_RANGE_INVALID");
+        verify(jdbc, org.mockito.Mockito.never()).update(anyString(), any(Object[].class));
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+        assertThat(service.importSplitDailyChunk(req, 42L, true).accepted()).isEqualTo(1);
+        when(client.fetchHistoricalCandles(req)).thenReturn(UpstoxFetchResult.success(List.of(today)));
+        assertThat(service.importSplitDailyChunk(req, 42L, false).accepted()).isEqualTo(1);
+    }
 }

@@ -1,6 +1,7 @@
 package in.marketbrain.marketdata.backfill;
 
 import in.marketbrain.configuration.HistoricalBackfillProperties;
+import in.marketbrain.marketdata.upstox.JswDuluxSplit;
 import in.marketbrain.marketdata.upstox.ConflictingCandleDataException;
 import in.marketbrain.marketdata.upstox.UpstoxHistoricalRequest;
 import in.marketbrain.marketdata.upstox.UpstoxImportResult;
@@ -67,9 +68,13 @@ public class HistoricalBackfillWorker {
                     chunk.providerInstrumentKey(), "days", 1, chunk.fromDate(), chunk.toDate());
             boolean currentDailyTarget = requiresIntradayTarget(
                     chunk.jobType(), chunk.toDate(), LocalDate.now(INDIA));
-            UpstoxImportResult result = currentDailyTarget
-                    ? marketDataService.importCurrentDailyCandles(request)
-                    : marketDataService.importHistoricalCandles(request);
+            UpstoxImportResult result;
+            if ("DAILY".equals(chunk.jobType()) && JswDuluxSplit.NEW_KEY.equals(chunk.providerInstrumentKey())) {
+                result = marketDataService.importSplitDailyChunk(request, chunk.instrumentId(), currentDailyTarget);
+            } else {
+                result = currentDailyTarget ? marketDataService.importCurrentDailyCandles(request)
+                        : marketDataService.importHistoricalCandles(request);
+            }
             if ("SUCCESS".equals(result.status())) {
                 ConnectivityRecovery recovery = complete(
                         chunk, result.accepted(), result.rejected(), result.normalizedDuplicates(),
@@ -92,7 +97,7 @@ public class HistoricalBackfillWorker {
     private BackfillChunk claimNextChunk() {
         return transactionTemplate.execute(status -> {
             List<BackfillChunk> candidates = jdbcTemplate.query("""
-                    SELECT chunk.id, chunk.job_id, chunk.provider_instrument_key, job.job_type,
+                    SELECT chunk.id, chunk.instrument_id, chunk.job_id, chunk.provider_instrument_key, job.job_type,
                            chunk.from_date, chunk.to_date, chunk.attempts,
                            job.connectivity_failure_count,
                            job.connectivity_notice_sent_at IS NOT NULL AS connectivity_notice_sent
@@ -105,7 +110,7 @@ public class HistoricalBackfillWorker {
                     FOR UPDATE OF chunk SKIP LOCKED
                     LIMIT 1
                     """, (rs, row) -> new BackfillChunk(
-                    rs.getLong("id"), rs.getObject("job_id", UUID.class),
+                    rs.getLong("id"), rs.getLong("instrument_id"), rs.getObject("job_id", UUID.class),
                     rs.getString("provider_instrument_key"), rs.getString("job_type"),
                     rs.getDate("from_date").toLocalDate(), rs.getDate("to_date").toLocalDate(),
                     rs.getInt("attempts"), rs.getInt("connectivity_failure_count"),
@@ -120,7 +125,7 @@ public class HistoricalBackfillWorker {
                         started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """, candidate.id());
-            return new BackfillChunk(candidate.id(), candidate.jobId(), candidate.providerInstrumentKey(),
+            return new BackfillChunk(candidate.id(), candidate.instrumentId(), candidate.jobId(), candidate.providerInstrumentKey(),
                     candidate.jobType(),
                     candidate.fromDate(), candidate.toDate(), candidate.attempts() + 1,
                     candidate.connectivityFailureCount(), candidate.connectivityNoticeSent());
@@ -347,6 +352,7 @@ public class HistoricalBackfillWorker {
 
     private record BackfillChunk(
             long id,
+            long instrumentId,
             UUID jobId,
             String providerInstrumentKey,
             String jobType,

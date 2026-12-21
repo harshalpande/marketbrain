@@ -1,5 +1,7 @@
 package in.marketbrain.marketdata.daily;
 
+import in.marketbrain.marketdata.upstox.JswDuluxSplit;
+
 import in.marketbrain.configuration.DailyEnrichmentProperties;
 import in.marketbrain.configuration.HistoricalBackfillProperties;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -169,6 +171,12 @@ public class DailyEnrichmentService {
                         ? null : rs.getDate("last_stored_date").toLocalDate()), snapshotId);
         if (candidates.isEmpty()) {
             throw new IllegalStateException("Latest NIFTY 500 snapshot contains no matched instruments");
+        }
+        for (var candidate : candidates) {
+            String key = JswDuluxSplit.dailyKey(candidate.symbol(), candidate.providerInstrumentKey(), targetDate);
+            if (JswDuluxSplit.NEW_KEY.equals(key) && !JswDuluxSplit.hasActiveMapping(jdbcTemplate, candidate.instrumentId())) {
+                throw new IllegalStateException("JSWDULUX successor has no active mapping for the snapshot instrument");
+            }
         }
         return planner.plan(snapshotId, targetDate, properties.maximumCatchupDays(), candidates);
     }

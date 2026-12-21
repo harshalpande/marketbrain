@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import in.marketbrain.marketdata.upstox.JswDuluxSplit;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -66,7 +67,7 @@ public class DailyEnrichmentProviderReadinessService {
                 continue;
             }
             UpstoxFetchResult<List<UpstoxCandle>> result = upstoxClient.fetchIntradayCandles(
-                    new UpstoxIntradayRequest(instrument.providerInstrumentKey(), "days", 1));
+                    new UpstoxIntradayRequest(JswDuluxSplit.dailyKey(symbol, instrument.providerInstrumentKey(), targetDate), "days", 1));
             if (!result.succeeded()) {
                 checks.add(new DailyEnrichmentProviderReadiness.Check(symbol, result.status()));
                 failed++;
