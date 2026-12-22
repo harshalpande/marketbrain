@@ -25,6 +25,16 @@ $plan=[pscustomobject]@{name='marketbrain';services=[pscustomobject]@{'marketbra
  tmpfs=@('/run/marketbrain-writer:rw,noexec,nosuid,nodev,size=65536,mode=0700,uid=0,gid=0')
 }}}
 Assert-SupervisedComposePlan $plan $before 'fixture:review';Check $true 'Resolved plan accepted'
+& {
+ Set-StrictMode -Version Latest
+ $volumes=$plan.services.'marketbrain-service'.volumes
+ $volumes[1].PSObject.Properties.Remove('read_only')
+ Assert-SupervisedComposePlan $plan $before 'fixture:review'
+ Check $true 'Implicit writable review mount accepted under daily verifier strict mode'
+ $volumes[0].PSObject.Properties.Remove('read_only')
+ Reject {Assert-SupervisedComposePlan $plan $before 'fixture:review'} 'SUPERVISED_DEPLOY_MOUNT_DRIFT'
+ $volumes[0] | Add-Member NoteProperty read_only $true
+}
 $desired.MARKETBRAIN_DB_PASSWORD='changed'
 Reject {Assert-SupervisedDeploymentEnvironment $before $desired} 'SUPERVISED_DEPLOY_ENVIRONMENT_DRIFT'
 $plan.services.'marketbrain-service'.volumes[0].read_only=$false

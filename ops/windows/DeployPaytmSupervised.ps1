@@ -99,7 +99,7 @@ try{
   if($operator.version -cne 'PAPER_RUNTIME_CONTROL_V1' -or $operator.state -cne 'LOCKED' -or $operator.actionExecutionEnabled -ne $false){throw 'PUBLISHER_OPERATOR_LOCK_UNVERIFIED'}
   $report.status='PUBLISHER_OPERATOR_DEPLOYED_LOCKED'
  }
-}catch{$report.failure=if($_.Exception.Message -cmatch '^[A-Z][A-Z0-9_]+$'){$_.Exception.Message}else{'SUPERVISED_DEPLOY_STEP_FAILED'};$report.failureLine=$_.InvocationInfo.ScriptLineNumber}
+}catch{$report.failure=if($_.Exception.Message -cmatch '^[A-Z][A-Z0-9_]+$'){$_.Exception.Message}else{'SUPERVISED_DEPLOY_STEP_FAILED'};$report.failureLine=$_.InvocationInfo.ScriptLineNumber;$report.failureScript=[IO.Path]::GetFileName($_.InvocationInfo.ScriptName);$report.failureType=$_.Exception.GetType().Name}
 finally{
  if($saved.Count){Restore-SupervisedProcessEnvironment $saved}
  $report.cleanup+='PROCESS_ENVIRONMENT_RESTORED'

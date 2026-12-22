@@ -50,7 +50,8 @@ function Assert-SupervisedComposePlan($Plan,$Before,[string]$Image) {
  if($mounts.Count -ne $oldMounts.Count){throw 'SUPERVISED_DEPLOY_MOUNT_DRIFT'}
  foreach($m in $mounts){
   $old=@($oldMounts|Where-Object Destination -CEQ $m.target)
-  if($old.Count -ne 1 -or $m.type -cne 'bind' -or (ConvertTo-PaperHostMount $m.source) -cne (ConvertTo-PaperHostMount $old[0].Source) -or [bool]$m.read_only -eq [bool]$old[0].RW){throw 'SUPERVISED_DEPLOY_MOUNT_DRIFT'}
+  $readOnly=if($m.PSObject.Properties['read_only']){[bool]$m.read_only}else{$false}
+  if($old.Count -ne 1 -or $m.type -cne 'bind' -or (ConvertTo-PaperHostMount $m.source) -cne (ConvertTo-PaperHostMount $old[0].Source) -or $readOnly -eq [bool]$old[0].RW){throw 'SUPERVISED_DEPLOY_MOUNT_DRIFT'}
  }
  $expectedTmpfs=@($Before.HostConfig.Tmpfs.PSObject.Properties|ForEach-Object {$_.Name+':'+$_.Value})
  if(($expectedTmpfs|Sort-Object|ConvertTo-Json -Compress) -cne (@($service.tmpfs|Where-Object {$_})|Sort-Object|ConvertTo-Json -Compress)){throw 'SUPERVISED_DEPLOY_TMPFS_DRIFT'}
