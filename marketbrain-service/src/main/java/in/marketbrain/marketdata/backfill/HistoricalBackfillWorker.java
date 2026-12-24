@@ -1,7 +1,7 @@
 package in.marketbrain.marketdata.backfill;
 
 import in.marketbrain.configuration.HistoricalBackfillProperties;
-import in.marketbrain.marketdata.upstox.JswDuluxSplit;
+import in.marketbrain.marketdata.upstox.EquitySplit;
 import in.marketbrain.marketdata.upstox.ConflictingCandleDataException;
 import in.marketbrain.marketdata.upstox.UpstoxHistoricalRequest;
 import in.marketbrain.marketdata.upstox.UpstoxImportResult;
@@ -69,7 +69,7 @@ public class HistoricalBackfillWorker {
             boolean currentDailyTarget = requiresIntradayTarget(
                     chunk.jobType(), chunk.toDate(), LocalDate.now(INDIA));
             UpstoxImportResult result;
-            if ("DAILY".equals(chunk.jobType()) && JswDuluxSplit.NEW_KEY.equals(chunk.providerInstrumentKey())) {
+            if ("DAILY".equals(chunk.jobType()) && EquitySplit.forNewKey(chunk.providerInstrumentKey()) != null) {
                 result = marketDataService.importSplitDailyChunk(request, chunk.instrumentId(), currentDailyTarget);
             } else {
                 result = currentDailyTarget ? marketDataService.importCurrentDailyCandles(request)

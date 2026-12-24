@@ -159,11 +159,12 @@ public class UpstoxMarketDataService {
 
     @Transactional
     public UpstoxImportResult importSplitDailyChunk(UpstoxHistoricalRequest request, long instrumentId, boolean current) {
-        if (!JswDuluxSplit.NEW_KEY.equals(request.instrumentKey()) || !"days:1".equals(request.intervalCode())
-                || request.fromDate().isBefore(JswDuluxSplit.EFFECTIVE)) {
-            throw new IllegalArgumentException("Unexpected JSWDULUX split request");
+        var split = EquitySplit.forNewKey(request.instrumentKey());
+        if (split == null || !"days:1".equals(request.intervalCode())
+                || request.fromDate().isBefore(split.effective)) {
+            throw new IllegalArgumentException("Unexpected equity split request");
         }
-        if (!JswDuluxSplit.hasActiveMapping(jdbcTemplate, instrumentId)) {
+        if (!split.hasActiveMapping(jdbcTemplate, instrumentId)) {
             return new UpstoxImportResult("SPLIT_IDENTITY_MISMATCH", 0, 0, 0, 0, List.of(), List.of(),
                     "The planned instrument has no matching active Upstox equity mapping.");
         }

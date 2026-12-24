@@ -1,6 +1,6 @@
 package in.marketbrain.marketdata.daily;
 
-import in.marketbrain.marketdata.upstox.JswDuluxSplit;
+import in.marketbrain.marketdata.upstox.EquitySplit;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -39,10 +39,11 @@ public class DailyEnrichmentPlanner {
         for (Candidate candidate : ordered) {
             LocalDate requestedFrom = candidate.lastStoredDate() == null
                     ? null : candidate.lastStoredDate().plusDays(1);
-            String dailyKey = JswDuluxSplit.dailyKey(candidate.symbol(), candidate.providerInstrumentKey(), targetDate);
-            if (JswDuluxSplit.NEW_KEY.equals(dailyKey) && !targetDate.isBefore(JswDuluxSplit.EFFECTIVE)
-                    && requestedFrom != null && requestedFrom.isBefore(JswDuluxSplit.EFFECTIVE)) {
-                requestedFrom = JswDuluxSplit.EFFECTIVE;
+            String dailyKey = EquitySplit.dailyKey(candidate.symbol(), candidate.providerInstrumentKey(), targetDate);
+            var split = EquitySplit.forNewKey(dailyKey);
+            if (split != null && !targetDate.isBefore(split.effective)
+                    && requestedFrom != null && requestedFrom.isBefore(split.effective)) {
+                requestedFrom = split.effective;
             }
             int requestedDays = 0;
             String status;

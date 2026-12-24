@@ -71,10 +71,10 @@ class UpstoxMarketDataServiceTest {
         var jdbc = mock(JdbcTemplate.class);
         var service = new UpstoxMarketDataService(client, quality, new UpstoxCandleBatchNormalizer(), jdbc);
         var day = LocalDate.of(2026, 10, 22);
-        var req = new UpstoxHistoricalRequest(JswDuluxSplit.NEW_KEY, "days", 1, day, day);
+        var req = new UpstoxHistoricalRequest(EquitySplit.JSWDULUX.newKey, "days", 1, day, day);
         assertThat(service.importSplitDailyChunk(req, 42L, true).status()).isEqualTo("SPLIT_IDENTITY_MISMATCH");
         org.mockito.Mockito.verifyNoInteractions(client);
-        when(jdbc.query(anyString(), any(RowMapper.class), eq(JswDuluxSplit.OLD_KEY), eq(JswDuluxSplit.NEW_KEY), eq(42L)))
+        when(jdbc.query(anyString(), any(RowMapper.class), eq(EquitySplit.JSWDULUX.oldKey), eq(EquitySplit.JSWDULUX.newKey), eq(42L), eq(EquitySplit.JSWDULUX.oldIsin), eq(EquitySplit.JSWDULUX.newIsin)))
                 .thenReturn(List.of(42L));
         when(quality.validCandle(any())).thenReturn(true);
         var today = candle("2026-10-22T03:45:00Z");

@@ -1,6 +1,6 @@
 services:
   marketbrain-service:
-    restart: unless-stopped
+    restart: always
     build:
       context: ./marketbrain-service
     environment:
@@ -75,6 +75,7 @@ services:
         target: /marketbrain-review
 
   marketbrain-ui:
+    restart: always
     build:
       context: ./marketbrain-ui
     depends_on:

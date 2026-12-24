@@ -75,4 +75,15 @@ class DailyEnrichmentPlannerTest {
         assertThat(planner.plan(snapshotId, split.plusDays(11), 366, List.of(current)).fetchItems().getFirst()
                 .requestedFrom()).isEqualTo(split.plusDays(11));
     }
+    @Test
+    void boschSuccessorStartsOnExDate() {
+        var day = LocalDate.of(2026, 12, 23);
+        var c = new DailyEnrichmentPlanner.Candidate(17, "NSE_EQ|INE323A01026", "BOSCHLTD", day.minusDays(2));
+        assertThat(planner.plan(snapshotId, day.minusDays(1), 366, List.of(c)).fetchItems().getFirst()
+                .providerInstrumentKey()).isEqualTo(c.providerInstrumentKey());
+        var next = planner.plan(snapshotId, day, 366, List.of(c)).fetchItems().getFirst();
+        assertThat(next.providerInstrumentKey()).isEqualTo("NSE_EQ|INE323A01034");
+        assertThat(next.requestedFrom()).isEqualTo(day);
+        assertThat(next.instrumentId()).isEqualTo(17);
+    }
 }

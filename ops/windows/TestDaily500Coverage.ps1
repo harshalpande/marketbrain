@@ -46,6 +46,14 @@ try {
         $rows = @($p.instruments | Where-Object symbol -CEQ 'JSWDULUX')
         $report.plan = $p | Select-Object targetDate,instrumentCount,blockedInstruments,schedulerEnabled,workerEnabled,schedulerCron
         $report.jswDulux = $rows
+        if ([datetime]$p.targetDate -ge [datetime]'2026-12-23') {
+            $bosch = @($p.instruments | Where-Object symbol -CEQ 'BOSCHLTD')
+            $report.bosch = $bosch
+            if ($bosch.Count -ne 1 -or $bosch[0].providerInstrumentKey -cne 'NSE_EQ|INE323A01034' -or
+                !$bosch[0].requestedFrom -or [datetime]$bosch[0].requestedFrom -lt [datetime]'2026-12-23') {
+                throw 'BOSCHLTD successor key or catch-up range requires review.'
+            }
+        }
         if ($p.instrumentCount -ne 500 -or $p.blockedInstruments -ne 0 -or !$p.schedulerEnabled -or !$p.workerEnabled -or
             $rows.Count -ne 1 -or $rows[0].providerInstrumentKey -cne 'NSE_EQ|INE133A01029' -or
             !$rows[0].requestedFrom -or [datetime]$rows[0].requestedFrom -lt [datetime]'2026-10-22') {
