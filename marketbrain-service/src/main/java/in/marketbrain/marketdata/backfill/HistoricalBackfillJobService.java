@@ -1,6 +1,7 @@
 package in.marketbrain.marketdata.backfill;
 
 import in.marketbrain.configuration.HistoricalBackfillProperties;
+import in.marketbrain.marketdata.upstox.EquitySplit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -291,6 +292,33 @@ public class HistoricalBackfillJobService {
             }
         }
         return summary(jobId, "Backfill job resumed from persisted chunk checkpoints.");
+    }
+
+    public BackfillRetryResult retrySplitChunk(UUID jobId, LocalDate date, String symbol) {
+        EquitySplit split = EquitySplit.forSymbol(symbol, date);
+        if (!properties.workerEnabled() || split == null) {
+            throw new IllegalStateException("Enabled worker and reviewed split required");
+        }
+        transactionTemplate.executeWithoutResult(tx -> {
+            int reopened = jdbcTemplate.update("""
+                    UPDATE historical_backfill_job j SET status='RUNNING', completed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                    WHERE j.id=? AND j.requested_to=? AND j.job_type='DAILY' AND j.provider_code='UPSTOX'
+                      AND j.interval_code='days:1' AND j.status='PARTIAL_FAILED'
+                      AND 1 = (SELECT count(*) FROM historical_backfill_chunk other WHERE other.job_id=j.id
+                          AND other.status<>'COMPLETED')
+                      AND NOT EXISTS (SELECT 1 FROM historical_backfill_job active WHERE active.id<>j.id
+                          AND active.status IN ('RUNNING','CREATED','WAITING_FOR_CONNECTIVITY','PAUSED'))
+                    """, jobId, Date.valueOf(date));
+            if (reopened != 1) throw new IllegalStateException("Daily run is not available for split repair");
+            int count = jdbcTemplate.update("""
+                    UPDATE historical_backfill_chunk SET status='PENDING', attempts=0, next_attempt_at=NULL,
+                           last_error_code=NULL, started_at=NULL, completed_at=NULL, updated_at=CURRENT_TIMESTAMP
+                    WHERE job_id=? AND to_date=? AND source_symbol=? AND provider_instrument_key=?
+                      AND status='FAILED' AND last_error_code='PROVIDER_ERROR' AND accepted_rows=0 AND rejected_rows=0
+                    """, jobId, Date.valueOf(date), symbol, split.oldKey);
+            if (count != 1) throw new IllegalStateException("Expected exactly one failed retired-key chunk");
+        });
+        return new BackfillRetryResult(jobId, 1, "RUNNING", "Queued " + symbol + " using " + split.newKey);
     }
 
     public BackfillRetryResult retryInvalidDataChunks(UUID jobId) {

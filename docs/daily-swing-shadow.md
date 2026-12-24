@@ -25,3 +25,8 @@ On the spare laptop, run `ops/windows/TestDaily500Coverage.ps1 -Deploy` in Power
 BOSCHLTD changed from INE323A01026 to INE323A01034 on 23 December 2026. The Upstox NSE equity master lists the new key. The reviewed split handling now covers both Bosch and JSW Dulux, including separate post-action feature histories. The December 23 failed-row diagnostic prints the actual symbol, attempted key and error from the saved job. Exchange references: https://nsearchives.nseindia.com/content/circulars/CML78084.pdf and https://nsearchives.nseindia.com/content/circulars/FAOP78133.pdf.
 
 The two Compose services use the Docker always restart policy. On the spare laptop, enable Docker Desktop startup at Windows sign-in. Apply the policy to existing containers with `ops/windows/SetMarketBrainContainerStartup.ps1`. Run it with `-VerifyOnly` after sign-in to check both policies, the backend health endpoint and the UI homepage. Native PostgreSQL, Windows scheduled tasks and the automation worker have separate startup mechanisms.
+
+### December 24 Bosch daily collection
+The persisted December 24 run reported 499 completed chunks and three provider errors on Bosch's retired key. Daily workers now resolve reviewed split mappings when claiming saved work and restrict the successor request to post-split dates. The saved selection manifest and stored key preserve the original plan.
+
+On the spare laptop, run `ops/windows/RepairDailyBoschChunk.ps1 -Deploy` in PowerShell 7 to repair this specific run. The script checks the saved failure, asks the worker to retry Bosch, and reads back the same run's complete target-date candles. A completed run can be verified again without another deployment or retry. Feature eligibility has its own quality checks.

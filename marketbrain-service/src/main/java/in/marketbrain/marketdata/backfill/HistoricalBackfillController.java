@@ -143,6 +143,16 @@ public class HistoricalBackfillController {
         }
     }
 
+    @PostMapping("/retry-split-chunk")
+    public BackfillRetryResult retrySplitChunk(@RequestParam UUID jobId, @RequestParam java.time.LocalDate targetDate,
+                                              @RequestParam String symbol) {
+        try {
+            return jobService.retrySplitChunk(jobId, targetDate, symbol);
+        } catch (IllegalStateException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, exception.getMessage());
+        }
+    }
+
     @PostMapping("/retry-invalid-data")
     public BackfillRetryResult retryInvalidData(@RequestParam UUID jobId) {
         try {

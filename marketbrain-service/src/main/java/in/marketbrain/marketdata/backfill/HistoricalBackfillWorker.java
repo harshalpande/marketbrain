@@ -64,12 +64,12 @@ public class HistoricalBackfillWorker {
         }
 
         try {
-            UpstoxHistoricalRequest request = new UpstoxHistoricalRequest(
-                    chunk.providerInstrumentKey(), "days", 1, chunk.fromDate(), chunk.toDate());
+            UpstoxHistoricalRequest request = candleRequest(chunk.jobType(), chunk.symbol(),
+                    chunk.providerInstrumentKey(), chunk.fromDate(), chunk.toDate());
             boolean currentDailyTarget = requiresIntradayTarget(
                     chunk.jobType(), chunk.toDate(), LocalDate.now(INDIA));
             UpstoxImportResult result;
-            if ("DAILY".equals(chunk.jobType()) && EquitySplit.forNewKey(chunk.providerInstrumentKey()) != null) {
+            if ("DAILY".equals(chunk.jobType()) && EquitySplit.forNewKey(request.instrumentKey()) != null) {
                 result = marketDataService.importSplitDailyChunk(request, chunk.instrumentId(), currentDailyTarget);
             } else {
                 result = currentDailyTarget ? marketDataService.importCurrentDailyCandles(request)
@@ -84,7 +84,9 @@ public class HistoricalBackfillWorker {
                 ConnectivityWait wait = waitForConnectivity(chunk, result.status());
                 notifyConnectivityWaitIfNeeded(wait);
             } else {
-                failOrRetry(chunk, result.status());
+                String code = request.instrumentKey().equals(chunk.providerInstrumentKey())
+                        ? result.status() : "SPLIT_RETRY_" + result.status();
+                failOrRetry(chunk, code);
             }
         } catch (ConflictingCandleDataException conflict) {
             failOrRetry(chunk, "CONFLICTING_CANDLE_DATA");
@@ -94,10 +96,22 @@ public class HistoricalBackfillWorker {
         finalizeFinishedJobs();
     }
 
+    static UpstoxHistoricalRequest candleRequest(String jobType, String symbol, String storedKey,
+                                                 LocalDate from, LocalDate to) {
+        String key = "DAILY".equals(jobType) ? EquitySplit.dailyKey(symbol, storedKey, to) : storedKey;
+        if (!key.equals(storedKey)) {
+            LocalDate effective = EquitySplit.forNewKey(key).effective;
+            if (from.isBefore(effective)) from = effective;
+            LOGGER.info("Using reviewed daily split mapping for {}: {} -> {}, {} through {}",
+                    symbol, storedKey, key, from, to);
+        }
+        return new UpstoxHistoricalRequest(key, "days", 1, from, to);
+    }
+
     private BackfillChunk claimNextChunk() {
         return transactionTemplate.execute(status -> {
             List<BackfillChunk> candidates = jdbcTemplate.query("""
-                    SELECT chunk.id, chunk.instrument_id, chunk.job_id, chunk.provider_instrument_key, job.job_type,
+                    SELECT chunk.id, chunk.instrument_id, chunk.job_id, chunk.source_symbol, chunk.provider_instrument_key, job.job_type,
                            chunk.from_date, chunk.to_date, chunk.attempts,
                            job.connectivity_failure_count,
                            job.connectivity_notice_sent_at IS NOT NULL AS connectivity_notice_sent
@@ -111,7 +125,7 @@ public class HistoricalBackfillWorker {
                     LIMIT 1
                     """, (rs, row) -> new BackfillChunk(
                     rs.getLong("id"), rs.getLong("instrument_id"), rs.getObject("job_id", UUID.class),
-                    rs.getString("provider_instrument_key"), rs.getString("job_type"),
+                    rs.getString("source_symbol"), rs.getString("provider_instrument_key"), rs.getString("job_type"),
                     rs.getDate("from_date").toLocalDate(), rs.getDate("to_date").toLocalDate(),
                     rs.getInt("attempts"), rs.getInt("connectivity_failure_count"),
                     rs.getBoolean("connectivity_notice_sent")));
@@ -125,7 +139,7 @@ public class HistoricalBackfillWorker {
                         started_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """, candidate.id());
-            return new BackfillChunk(candidate.id(), candidate.instrumentId(), candidate.jobId(), candidate.providerInstrumentKey(),
+            return new BackfillChunk(candidate.id(), candidate.instrumentId(), candidate.jobId(), candidate.symbol(), candidate.providerInstrumentKey(),
                     candidate.jobType(),
                     candidate.fromDate(), candidate.toDate(), candidate.attempts() + 1,
                     candidate.connectivityFailureCount(), candidate.connectivityNoticeSent());
@@ -354,6 +368,7 @@ public class HistoricalBackfillWorker {
             long id,
             long instrumentId,
             UUID jobId,
+            String symbol,
             String providerInstrumentKey,
             String jobType,
             LocalDate fromDate,
