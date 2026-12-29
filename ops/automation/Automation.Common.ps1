@@ -42,7 +42,25 @@ function Invoke-AutomationApi($Config,[string]$Route,$Body) {
     } finally { $client.Dispose() }
 }
 function Write-AutomationState([string]$Path,$Value) {
-    $temporary = $Path + '.new'
+    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.new'
     [IO.File]::WriteAllText($temporary,($Value | ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
     [IO.File]::Move($temporary,$Path,$true)
+}
+
+function Write-AutomationControllerReport([string]$Path,$Job) {
+    $gate = [Threading.Mutex]::new($false, ('Local\MarketBrainControllerReport-' + ([guid]$Job.id).ToString()))
+    $locked = $false
+    try {
+        try { $locked = $gate.WaitOne(5000) }
+        catch [Threading.AbandonedMutexException] { $locked = $true }
+        if (!$locked) { throw 'Controller report is busy.' }
+        if (Test-Path -LiteralPath $Path) {
+            $old = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -DateKind String
+            if ($old.state -in 'SUCCEEDED','FAILED','INTERRUPTED','CANCELLED') { return }
+        }
+        Write-AutomationState $Path $Job
+    } finally {
+        if ($locked) { $gate.ReleaseMutex() }
+        $gate.Dispose()
+    }
 }

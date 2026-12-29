@@ -36,6 +36,11 @@ elseif (-not $ReadOnly) {
         $body.spec=@{revision=$Revision;sha256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes));mode=$Mode}
     }
     Write-AutomationState (Join-Path $root 'last-request.json') $body
+    # Keep a per-job receipt across outages, concurrent submissions and controller restarts.
+    $pending = Join-Path $root 'collection'
+    $null = New-Item -ItemType Directory -Force -Path $pending
+    $receipt = Join-Path $pending ($JobId+'.json')
+    Write-AutomationState $receipt @{id=$JobId;kind=$Kind;createdUtc=[DateTimeOffset]::UtcNow.ToString('o')}
     $null = Invoke-AutomationApi $config '/submit' $body
 }
 $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -43,7 +48,7 @@ $last=''
 do {
     $job=(Invoke-AutomationApi $config '/result' @{id=$JobId}).job
     if ($null -eq $job) { throw 'Job not found' }
-    Write-AutomationState $path $job
+    Write-AutomationControllerReport $path $job
     if ($job.state -ne $last) {
         Write-Host "$($job.state): $JobId"
         if ($job.state -eq 'WAITING_FOR_USER') { Write-Host $job.result.instruction }
@@ -55,6 +60,7 @@ do {
     }
     if ($job.state -in @('SUCCEEDED','FAILED','INTERRUPTED','CANCELLED')) {
         Write-Progress -Activity 'MarketBrain remote job' -Completed
+        Remove-Item -LiteralPath (Join-Path $root "collection/$JobId.json") -ErrorAction SilentlyContinue
         Write-Host "Report automatically saved: $path"
         $job | ConvertTo-Json -Depth 12
         if ($job.state -ne 'SUCCEEDED') { throw "Remote job ended: $($job.state). Report retained at $path" }
